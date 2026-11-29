@@ -3114,6 +3114,184 @@ app.post('/api/v2/global-message', (req, res) => {
     data: ultimoAvisoGlobal
   });
 });
+// ============================================================
+// COMANDOS REMOTOS VIA API (CRIADOR + WHITELIST ATIVA -> ALVOS)
+// ============================================================
+
+const ACOES_PERMITIDAS = new Set([
+  'freeze',
+  'unfreeze',
+  'kill',
+  'kick',
+  'bring',
+  'fling',
+  'spam',
+  'unspam',
+  'jumpscare'
+]);
+
+// Fila em RAM (zero gasto nos 200 MB de disco)
+// Map<chaveAlvo, Array<{ id, action, params, createdAt }>>
+const pendingCommandsByTarget = new Map();
+const COMMAND_TTL_MS = 60 * 1000;
+
+function limparComandosExpirados() {
+  const agora = Date.now();
+  for (const [chave, fila] of pendingCommandsByTarget.entries()) {
+    const validos = fila.filter(item => (agora - item.createdAt) <= COMMAND_TTL_MS);
+    if (validos.length > 0) {
+      pendingCommandsByTarget.set(chave, validos);
+    } else {
+      pendingCommandsByTarget.delete(chave);
+    }
+  }
+}
+
+function consumirComandosAlvo(userId, nick) {
+  limparComandosExpirados();
+
+  const chaves = [];
+  if (userId) chaves.push(`id:${String(userId).trim()}`);
+  if (nick) chaves.push(`nick:${String(nick).trim().toLowerCase()}`);
+
+  const entregues = [];
+  for (const chave of chaves) {
+    const fila = pendingCommandsByTarget.get(chave);
+    if (fila && fila.length > 0) {
+      entregues.push(...fila);
+      pendingCommandsByTarget.delete(chave);
+    }
+  }
+
+  return entregues;
+}
+
+function estaNaWhitelistAtiva(identificador) {
+  if (!identificador) return false;
+
+  const chaveExata = String(identificador).trim();
+  const chaveMinuscula = chaveExata.toLowerCase();
+  const agora = Date.now();
+
+  for (const [chave, dados] of usuariosLiberados.entries()) {
+    const chaveMap = String(chave).trim();
+    const coincideChave =
+      chaveMap === chaveExata ||
+      chaveMap.toLowerCase() === chaveMinuscula;
+
+    const coincideUserId =
+      typeof dados === 'object' &&
+      dados?.robloxUserId &&
+      String(dados.robloxUserId).trim() === chaveExata;
+
+    if (coincideChave || coincideUserId) {
+      const expiraEm = typeof dados === 'object' ? dados.expiraEm : dados;
+
+      // Permanente ('perm') ou prazo ainda não expirado
+      if (expiraEm === 'perm' || Number(expiraEm) > agora) {
+        return true;
+      }
+
+      // Expirado: remove da whitelist e salva no banco
+      usuariosLiberados.delete(chave);
+      syncDB();
+      return false;
+    }
+  }
+
+  return false;
+}
+
+function podeEnviarComando(senderUserId, senderNick) {
+  const idNum = Number(senderUserId);
+  const idStr = senderUserId ? String(senderUserId).trim() : '';
+
+  if (
+    (idNum && idNum === CREATOR_ROBLOX_ID) ||
+    (idStr && idStr === String(ID_DONO))
+  ) {
+    return true;
+  }
+
+  return (
+    estaNaWhitelistAtiva(idStr) ||
+    estaNaWhitelistAtiva(senderNick)
+  );
+}
+
+// Criador ou usuário com whitelist ativa envia comando para um alvo
+app.post('/api/v2/commands', (req, res) => {
+  const {
+    senderUserId,
+    senderNick,
+    targetUserId,
+    targetNick,
+    action,
+    params
+  } = req.body || {};
+
+  if (!podeEnviarComando(senderUserId, senderNick)) {
+    return res.status(403).json({
+      success: false,
+      error: 'Sem permissão ou whitelist expirada para enviar comandos.'
+    });
+  }
+
+  const acaoLimpa = String(action || '').trim().toLowerCase();
+  if (!ACOES_PERMITIDAS.has(acaoLimpa)) {
+    return res.status(400).json({
+      success: false,
+      error: 'Ação inválida.'
+    });
+  }
+
+  const alvoIdLimpo = targetUserId ? String(targetUserId).trim() : '';
+  const alvoNickLimpo = targetNick ? String(targetNick).trim().toLowerCase() : '';
+
+  if (!alvoIdLimpo && !alvoNickLimpo) {
+    return res.status(400).json({
+      success: false,
+      error: 'Informe targetUserId ou targetNick.'
+    });
+  }
+
+  limparComandosExpirados();
+
+  const chaveAlvo = alvoIdLimpo ? `id:${alvoIdLimpo}` : `nick:${alvoNickLimpo}`;
+  const filaAtual = pendingCommandsByTarget.get(chaveAlvo) || [];
+
+  const novoComando = {
+    id: crypto.randomUUID(),
+    action: acaoLimpa,
+    params: params && typeof params === 'object' ? params : {},
+    createdAt: Date.now()
+  };
+
+  filaAtual.push(novoComando);
+  pendingCommandsByTarget.set(chaveAlvo, filaAtual);
+
+  return res.json({
+    success: true,
+    command: novoComando
+  });
+});
+
+// Sincronização leve para o script Lua (aviso global + comandos pendentes)
+app.get('/api/v2/sync', (req, res) => {
+  const userId = req.query.userId || req.query.userid || '';
+  const nick = req.query.nick || '';
+
+  const commands = consumirComandosAlvo(userId, nick);
+
+  return res.json({
+    success: true,
+    data: {
+      globalMessage: ultimoAvisoGlobal,
+      commands
+    }
+  });
+});
+
 
 app.listen(
 port,
