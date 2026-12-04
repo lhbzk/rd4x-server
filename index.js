@@ -975,7 +975,10 @@ if (
 
   return res.json({
     success: true,
-    whitelisted: true
+    whitelisted: true,
+    plano: 'VIP',
+    plan: 'VIP',
+    tier: 'VIP'
   });
 }
 
@@ -986,6 +989,7 @@ return res.json({
 
 }
 );
+
 
 // ============================================================
 // EXECUÇÕES
@@ -3732,6 +3736,80 @@ userId,
 
 );
 }
+async function buscarPlayerRoblox(nickConsulta) {
+  const termo = String(nickConsulta || '').trim();
+  if (!termo) return null;
+
+  try {
+    const searchUrl =
+      `https://users.roblox.com/v1/users/search?keyword=${encodeURIComponent(termo)}&limit=10`;
+
+    const searchRes = await fetch(searchUrl);
+    let candidato = null;
+
+    if (searchRes.ok) {
+      const searchData = await searchRes.json();
+      const lista = Array.isArray(searchData?.data) ? searchData.data : [];
+
+      if (lista.length > 0) {
+        const termoLower = termo.toLowerCase();
+
+        candidato =
+          lista.find(u => String(u.name || '').toLowerCase() === termoLower) ||
+          lista.find(u => String(u.displayName || '').toLowerCase() === termoLower) ||
+          lista.find(u => String(u.name || '').toLowerCase().startsWith(termoLower)) ||
+          lista.find(u => String(u.name || '').toLowerCase().includes(termoLower)) ||
+          lista[0];
+      }
+    }
+
+    if (!candidato) {
+      const exactRes = await fetch('https://users.roblox.com/v1/usernames/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          usernames: [termo],
+          excludeBannedUsers: false
+        })
+      });
+
+      if (exactRes.ok) {
+        const exactData = await exactRes.json();
+        if (Array.isArray(exactData?.data) && exactData.data.length > 0) {
+          candidato = exactData.data[0];
+        }
+      }
+    }
+
+    if (!candidato?.id) return null;
+
+    let detalhes = candidato;
+    const userRes = await fetch(`https://users.roblox.com/v1/users/${candidato.id}`);
+    if (userRes.ok) {
+      detalhes = await userRes.json();
+    }
+
+    let avatarUrl = null;
+    const thumbUrl =
+      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${candidato.id}&size=420x420&format=Png&isCircular=false`;
+
+    const thumbRes = await fetch(thumbUrl);
+    if (thumbRes.ok) {
+      const thumbData = await thumbRes.json();
+      avatarUrl = thumbData?.data?.[0]?.imageUrl || null;
+    }
+
+    return {
+      id: detalhes.id || candidato.id,
+      name: detalhes.name || candidato.name,
+      displayName: detalhes.displayName || candidato.displayName || candidato.name,
+      avatarUrl
+    };
+  } catch (err) {
+    console.error('[ROBLOX CHECK]', err);
+    return null;
+  }
+}
 
 // ============================================================
 // MENSAGENS
@@ -4046,7 +4124,7 @@ if (
       channel.id,
       nomeCanal,
       `<@${member.id}>`,
-      '🟢 Ticket criado pelo Arclo.',
+      '?? Ticket criado pelo Arclo.',
       0xff0033
     );
 
@@ -4197,6 +4275,59 @@ if (
     components: [
       rowGerarKey
     ]
+  });
+}
+// ========================================================
+// CHECK PLAYER ROBLOX
+// ========================================================
+
+if (comando === '!check') {
+  if (!admin) {
+    return message.reply('❌ Sem permissão!');
+  }
+
+  const nickBuscado = args.slice(1).join(' ').trim();
+  if (!nickBuscado) {
+    return message.reply('⚠️ Use `!check [nick do Roblox]`');
+  }
+
+  const msgAguarde = await message.reply(`🔍 Buscando player mais próximo de **${nickBuscado}**...`);
+
+  const player = await buscarPlayerRoblox(nickBuscado);
+
+  if (!player) {
+    return msgAguarde.edit(`❌ Nenhum player encontrado para **${nickBuscado}**.`);
+  }
+
+  const embedCheck = new EmbedBuilder()
+    .setTitle('🔎 Player Encontrado')
+    .setColor(0xff0033)
+    .addFields(
+      {
+        name: '👤 Nome',
+        value: `\`${player.name}\``,
+        inline: true
+      },
+      {
+        name: '🆔 ID',
+        value: `\`${player.id}\``,
+        inline: true
+      },
+      {
+        name: '✨ Display Name',
+        value: `\`${player.displayName}\``,
+        inline: true
+      }
+    )
+    .setTimestamp();
+
+  if (player.avatarUrl) {
+    embedCheck.setImage(player.avatarUrl);
+  }
+
+  return msgAguarde.edit({
+    content: null,
+    embeds: [embedCheck]
   });
 }
 
@@ -4496,6 +4627,7 @@ if (
 // LIBERAR
 // ========================================================
 
+
 if (
   comando ===
   '!liberar'
@@ -4515,13 +4647,38 @@ if (
   const nick =
     args[2];
 
-  const mencao =
-    message.mentions.members.first();
+  // 1) Tenta pegar o membro mencionado; se não houver, pega o dono do ticket atual
+  let mencao =
+    message.mentions.members.first() ||
+    null;
 
+  let discordIdAlvo =
+    mencao?.id ||
+    null;
+
+  if (
+    !discordIdAlvo &&
+    message.channel.name?.startsWith('ticket-')
+  ) {
+    const dadosTicket =
+      ticketsAtivos.get(message.channel.id);
+
+    if (dadosTicket?.userId) {
+      discordIdAlvo =
+        String(dadosTicket.userId);
+
+      mencao =
+        await message.guild.members
+          .fetch(discordIdAlvo)
+          .catch(() => null);
+    }
+  }
+
+  // O valor pode vir em args[3] ou args[4] (já que não há mais @membro obrigatório)
   const valor =
     parseFloat(
-      args[4] ||
-      args[3]
+      args[3] ||
+      args[4]
     ) || 0;
 
   if (
@@ -4529,7 +4686,7 @@ if (
     !nick
   ) {
     return message.reply(
-      '⚠️ Use `!liberar [tempo] [nick] [@membro] [valor]`'
+      '⚠️ Use `!liberar [tempo] [nick] [valor]` (ou mencione `@membro` fora de ticket).'
     );
   }
 
@@ -4577,9 +4734,11 @@ if (
     {
       expiraEm,
 
+      plano:
+        'VIP',
+
       discordId:
-        mencao?.id ||
-        null,
+        discordIdAlvo,
 
       avisadoExpiracao:
         false,
@@ -4627,7 +4786,9 @@ if (
     nick,
     {
       tempo,
-      valor
+      valor,
+      plano: 'VIP',
+      discordId: discordIdAlvo
     }
   );
 
@@ -4660,13 +4821,14 @@ if (
   syncDB();
 
   return message.reply(
-    `✅ Acesso liberado para **${nick}** por **${tempo}**${
-      mencao
-        ? ` • VIP concedido a <@${mencao.id}>.`
+    `✅ Acesso **VIP** liberado para **${nick}** por **${tempo}**${
+      discordIdAlvo
+        ? ` • Cargo concedido a <@${discordIdAlvo}>.`
         : ''
     }`
   );
 }
+
 
 // ========================================================
 // REVOGAR PAINEL
