@@ -3791,7 +3791,7 @@ async function buscarPlayerRoblox(nickConsulta) {
 
     let avatarUrl = null;
     const thumbUrl =
-      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${candidato.id}&size=420x420&format=Png&isCircular=false`;
+      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${candidato.id}&size=150x150&format=Png&isCircular=false`;
 
     const thumbRes = await fetch(thumbUrl);
     if (thumbRes.ok) {
@@ -3803,6 +3803,8 @@ async function buscarPlayerRoblox(nickConsulta) {
       id: detalhes.id || candidato.id,
       name: detalhes.name || candidato.name,
       displayName: detalhes.displayName || candidato.displayName || candidato.name,
+      created: detalhes.created || null,
+      isBanned: detalhes.isBanned === true,
       avatarUrl
     };
   } catch (err) {
@@ -3810,6 +3812,73 @@ async function buscarPlayerRoblox(nickConsulta) {
     return null;
   }
 }
+
+function formatarDataEIdadeCheck(createdIso) {
+  if (!createdIso) return 'Indisponivel';
+  const criacao = new Date(createdIso);
+  if (Number.isNaN(criacao.getTime())) return 'Indisponivel';
+
+  const agora = new Date();
+  const diffMs = Math.max(0, agora.getTime() - criacao.getTime());
+  const diasTotais = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  const anos = Math.floor(diasTotais / 365);
+  const dias = diasTotais % 365;
+
+  const dataStr = criacao.toLocaleDateString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric'
+  });
+
+  if (anos > 0) {
+    return `${dataStr} (${anos}a ${dias}d)`;
+  }
+  return `${dataStr} (${diasTotais}d)`;
+}
+
+function resolverStatusCheck(player) {
+  const nickLower = String(player.name || '').toLowerCase();
+  const idStr = String(player.id || '');
+
+  const naBlacklist =
+    (typeof blacklist !== 'undefined' &&
+      (blacklist instanceof Map || blacklist instanceof Set
+        ? blacklist.has(nickLower) || blacklist.has(player.name) || blacklist.has(idStr)
+        : Boolean(blacklist?.[nickLower] || blacklist?.[player.name] || blacklist?.[idStr]))) ||
+    false;
+
+  if (naBlacklist) {
+    return { status: 'BLACKLIST', cor: 0x0a0a0a };
+  }
+
+  let registro = null;
+  if (typeof usuariosLiberados !== 'undefined') {
+    if (usuariosLiberados instanceof Map) {
+      registro =
+        usuariosLiberados.get(nickLower) ||
+        usuariosLiberados.get(player.name) ||
+        usuariosLiberados.get(idStr) ||
+        null;
+    } else if (usuariosLiberados && typeof usuariosLiberados === 'object') {
+      registro =
+        usuariosLiberados[nickLower] ||
+        usuariosLiberados[player.name] ||
+        usuariosLiberados[idStr] ||
+        null;
+    }
+  }
+
+  const planoRaw = String(
+    registro?.plano || registro?.plan || registro?.tier || ''
+  ).toUpperCase();
+
+  if (planoRaw === 'VIP' || registro) {
+    return { status: 'VIP', cor: 0xd4af37 };
+  }
+
+  return { status: 'FREE', cor: 0x7e2a3d };
+}
+
 
 // ============================================================
 // MENSAGENS
@@ -4283,46 +4352,71 @@ if (
 
 if (comando === '!check') {
   if (!admin) {
-    return message.reply('❌ Sem permissão!');
+    return message.reply('Sem permissao.');
   }
 
   const nickBuscado = args.slice(1).join(' ').trim();
   if (!nickBuscado) {
-    return message.reply('⚠️ Use `!check [nick do Roblox]`');
+    return message.reply('Use `!check [nick do Roblox]`');
   }
 
-  const msgAguarde = await message.reply(`🔍 Buscando player mais próximo de **${nickBuscado}**...`);
+  const msgAguarde = await message.reply(`Buscando player mais proximo de **${nickBuscado}**...`);
 
   const player = await buscarPlayerRoblox(nickBuscado);
 
   if (!player) {
-    return msgAguarde.edit(`❌ Nenhum player encontrado para **${nickBuscado}**.`);
+    return msgAguarde.edit(`Nenhum player encontrado para **${nickBuscado}**.`);
   }
 
+  const { status, cor } = resolverStatusCheck(player);
+  const dataEIdade = formatarDataEIdadeCheck(player.created);
+  const statusBan = player.isBanned ? 'Banido' : 'Nao banido';
+  const urlPerfil = `https://www.roblox.com/users/${player.id}/profile`;
+
   const embedCheck = new EmbedBuilder()
-    .setTitle('🔎 Player Encontrado')
-    .setColor(0xff0033)
+    .setTitle('Player Encontrado')
+    .setColor(cor)
     .addFields(
       {
-        name: '👤 Nome',
+        name: 'Nome',
         value: `\`${player.name}\``,
         inline: true
       },
       {
-        name: '🆔 ID',
+        name: 'ID',
         value: `\`${player.id}\``,
         inline: true
       },
       {
-        name: '✨ Display Name',
+        name: 'Display Name',
         value: `\`${player.displayName}\``,
         inline: true
+      },
+      {
+        name: 'Plano',
+        value: `\`${status}\``,
+        inline: true
+      },
+      {
+        name: 'Data e Idade',
+        value: dataEIdade,
+        inline: true
+      },
+      {
+        name: 'Banimento',
+        value: statusBan,
+        inline: true
+      },
+      {
+        name: 'Perfil',
+        value: `[Abrir perfil no Roblox](${urlPerfil})`,
+        inline: false
       }
     )
     .setTimestamp();
 
   if (player.avatarUrl) {
-    embedCheck.setImage(player.avatarUrl);
+    embedCheck.setThumbnail(player.avatarUrl);
   }
 
   return msgAguarde.edit({
@@ -4330,6 +4424,7 @@ if (comando === '!check') {
     embeds: [embedCheck]
   });
 }
+
 
 // ========================================================
 // ADMIN HELP
