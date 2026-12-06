@@ -1,5 +1,5 @@
 -- RD4X LAUNCHER | Minimal Edition
--- Interface reconstruida; logica, identificacao e URLs originais preservadas.
+-- Interface em abas + sistema de bloqueio por atualizacao (API) preservado.
 
 local Players            = game:GetService("Players")
 local TweenService       = game:GetService("TweenService")
@@ -27,10 +27,18 @@ local DESTAQUE    = Color3.fromRGB(126, 43, 62)
 local DESTAQUE2   = Color3.fromRGB(91, 31, 45)
 local VERDE       = Color3.fromRGB(91, 166, 119)
 
-local URL_BROOKHAVEN   = "https://raw.githubusercontent.com/lhbzk/Loser/refs/heads/main/rd4x_hubScp.lua"
-local URL_PASS_EXPLODE = "https://raw.githubusercontent.com/lhbzk/rd4x-server/refs/heads/main/rd4x_bomb.lua"
-local API_URL_LAUNCHER = _G.RD4X_API_URL or "https://utfmsursyd.apps.bot-hosting.cloud"
+local URL_BROOKHAVEN    = "https://raw.githubusercontent.com/lhbzk/Loser/refs/heads/main/rd4x_hubScp.lua"
+local URL_BROOKHAVEN_EN = "https://raw.githubusercontent.com/lhbzk/testes_hub/refs/heads/main/English/Rd4X_2026"
+local URL_PASS_EXPLODE  = "https://raw.githubusercontent.com/lhbzk/rd4x-server/refs/heads/main/rd4x_bomb.lua"
+local API_URL_LAUNCHER  = _G.RD4X_API_URL or "https://utfmsursyd.apps.bot-hosting.cloud"
 
+local IC_HOME  = "rbxthumb://type=Asset&id=16886346348&w=150&h=150"
+local IC_BOMB  = "rbxthumb://type=Asset&id=10709793092&w=150&h=150"
+local IC_CLOSE = "rbxthumb://type=Asset&id=96089977023576&w=150&h=150"
+
+-- ============================================================================
+-- SISTEMA: BLOQUEIO POR ATUALIZACAO + API (mesma logica do launcher original)
+-- ============================================================================
 local function reqHttpLauncher(opcoes)
     local reqFn = (syn and syn.request)
         or (http and http.request)
@@ -146,622 +154,812 @@ local function consultarBloqueioNaApi()
     return verificarBloqueioBrookhavenAtivo()
 end
 
--- Limpeza de execucoes anteriores
-for _, nome in ipairs({ "RD4X_Loading", "RD4X_Launcher", "RD4X_Hub" }) do
-    local anterior = playerGui:FindFirstChild(nome)
-    if anterior then anterior:Destroy() end
+-- Consulta a API com limite de tempo: se demorar, segue com o bloqueio local
+local function consultarBloqueioComTimeout(limite)
+    local pronto, bloqueado, restante = false, false, 0
+
+    task.spawn(function()
+        local okConsulta, b, r = pcall(consultarBloqueioNaApi)
+        if okConsulta then
+            bloqueado, restante = b, r
+        else
+            bloqueado, restante = verificarBloqueioBrookhavenAtivo()
+        end
+        pronto = true
+    end)
+
+    local inicio = os.clock()
+    while not pronto and (os.clock() - inicio) < (limite or 6) do
+        task.wait(0.05)
+    end
+
+    if not pronto then
+        return verificarBloqueioBrookhavenAtivo()
+    end
+    return bloqueado, restante
 end
 
-local function criar(classe, props, pai)
-    local inst = Instance.new(classe)
+-- ============================================================================
+-- UTILITARIOS DE INTERFACE
+-- ============================================================================
+local function criar(classe, propriedades, pai)
+    local objeto = Instance.new(classe)
     local parent = pai
-    for k, v in pairs(props or {}) do
-        if k == "Parent" then
-            parent = parent or v
+    for propriedade, valor in pairs(propriedades or {}) do
+        if propriedade == "Parent" then
+            parent = parent or valor
         else
-            inst[k] = v
+            objeto[propriedade] = valor
         end
     end
-    inst.Parent = parent
-    return inst
+    objeto.Parent = parent
+    return objeto
 end
 
-local function animar(inst, tempo, props, estilo, direcao)
-    local info = TweenInfo.new(
-        tempo,
-        estilo or Enum.EasingStyle.Quart,
-        direcao or Enum.EasingDirection.Out
+local function tw(objeto, duracao, propriedades, estilo)
+    local animacao = TweenService:Create(
+        objeto,
+        TweenInfo.new(duracao, estilo or Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+        propriedades
     )
-    local tw = TweenService:Create(inst, info, props)
-    tw:Play()
-    return tw
+    animacao:Play()
+    return animacao
 end
 
-local function tocarSom(id, volume)
+local function round(objeto, raio)
+    return criar("UICorner", {CornerRadius = UDim.new(0, raio or 10)}, objeto)
+end
+
+local function line(objeto, cor, transparencia, espessura)
+    return criar("UIStroke", {
+        Color = cor or BORDA,
+        Transparency = transparencia == nil and 0 or transparencia,
+        Thickness = espessura or 1
+    }, objeto)
+end
+
+local function tocarClick()
     pcall(function()
-        local s = Instance.new("Sound")
-        s.SoundId = id
-        s.Volume = volume or 0.4
-        s.Parent = SoundService
-        s:Play()
-        Debris:AddItem(s, 5)
+        local som = criar("Sound", {
+            SoundId = SOM_CLICK,
+            Volume = 0.35
+        }, SoundService)
+        som:Play()
+        Debris:AddItem(som, 3)
     end)
 end
 
--- Musica de fundo persistente entre telas
-local musicaFundo = criar("Sound", {
-    Name = "RD4X_BgMusic",
-    SoundId = MUSICA,
-    Volume = 0.22,
-    Looped = true,
-    Parent = SoundService
-})
-pcall(function() musicaFundo:Play() end)
-
-local function pararMusica()
-    pcall(function()
-        local tw = animar(musicaFundo, 0.5, { Volume = 0 }, Enum.EasingStyle.Linear)
-        tw.Completed:Wait()
-        musicaFundo:Stop()
-        musicaFundo:Destroy()
-    end)
+-- Limpeza de execucoes anteriores (GUIs e musica)
+for _, nome in ipairs({"RD4XLoading", "RD4XLauncher", "RD4X_Loading", "RD4X_Launcher"}) do
+    local existente = playerGui:FindFirstChild(nome)
+    if existente then existente:Destroy() end
+end
+for _, nome in ipairs({"RD4X_LoadMusic", "RD4X_BgMusic"}) do
+    local somAntigo = SoundService:FindFirstChild(nome)
+    if somAntigo then somAntigo:Destroy() end
 end
 
--- Nome real do jogo atual
-local nomeJogo = "Roblox"
+-- Deteccao do jogo
+local nomeReal  = "Roblox"
+local nomeLower = ""
 pcall(function()
-    local info = MarketplaceService:GetProductInfoAsync(game.PlaceId)
+    local info = MarketplaceService:GetProductInfo(game.PlaceId)
     if info and info.Name and info.Name ~= "" then
-        nomeJogo = info.Name
+        nomeReal  = info.Name
+        nomeLower = info.Name:lower()
     end
 end)
 
--- Avatar do jogador
-local avatarUrl = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(player.UserId) .. "&w=150&h=150"
-local logoUrl   = "rbxassetid://" .. LOGO_ID
+local jogo = "Universal"
+if nomeLower:find("brookhaven") or game.PlaceId == 4924922222 or game.GameId == 1686885941 then
+    jogo = "Brookhaven"
+elseif nomeLower:find("pass") or nomeLower:find("explode") or nomeLower:find("bomba") then
+    jogo = "Populares"
+end
+
+local textoJogo
+if jogo == "Brookhaven" then
+    textoJogo = "Brookhaven RP detectado"
+elseif jogo == "Populares" then
+    textoJogo = "Jogo popular detectado  ·  " .. nomeReal
+else
+    textoJogo = "Jogo atual  ·  " .. nomeReal
+end
 
 -- ============================================================================
--- ETAPA 1: TELA DE CARREGAMENTO MINIMALISTA
+-- TELA DE CARREGAMENTO
 -- ============================================================================
 local loadGui = criar("ScreenGui", {
-    Name = "RD4X_Loading",
-    ResetOnSpawn = false,
+    Name = "RD4XLoading",
     IgnoreGuiInset = true,
-    DisplayOrder = 100,
-    Parent = playerGui
-})
+    ResetOnSpawn = false,
+    DisplayOrder = 9999
+}, playerGui)
 
-local loadFundo = criar("Frame", {
+local bgLoad = criar("Frame", {
     Size = UDim2.fromScale(1, 1),
     BackgroundColor3 = FUNDO,
-    BorderSizePixel = 0,
-    Parent = loadGui
-})
+    BorderSizePixel = 0
+}, loadGui)
 
-local loadCard = criar("Frame", {
+local musicaLoad = criar("Sound", {
+    Name = "RD4X_LoadMusic",
+    SoundId = MUSICA,
+    Volume = 0,
+    Looped = true
+}, SoundService)
+pcall(function() musicaLoad:Play() end)
+tw(musicaLoad, 0.8, {Volume = 0.18})
+
+local function limparMusicaLoad()
+    if musicaLoad and musicaLoad.Parent then
+        musicaLoad:Destroy()
+    end
+end
+
+local wrap = criar("Frame", {
     AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.fromScale(0.5, 0.52),
-    Size = UDim2.fromOffset(320, 210),
-    BackgroundColor3 = SUPERFICIE,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Parent = loadFundo
-})
-criar("UICorner", { CornerRadius = UDim.new(0, 12), Parent = loadCard })
-criar("UIStroke", { Color = BORDA, Thickness = 1, Parent = loadCard })
+    Position = UDim2.fromScale(0.5, 0.5),
+    Size = UDim2.fromOffset(340, 220),
+    BackgroundTransparency = 1
+}, bgLoad)
 
-local loadLogo = criar("ImageLabel", {
+local logoL = criar("ImageLabel", {
     AnchorPoint = Vector2.new(0.5, 0),
-    Position = UDim2.new(0.5, 0, 0, 28),
-    Size = UDim2.fromOffset(54, 54),
-    BackgroundColor3 = SUPERFICIE2,
-    Image = logoUrl,
-    ImageTransparency = 1,
-    BorderSizePixel = 0,
-    Parent = loadCard
-})
-criar("UICorner", { CornerRadius = UDim.new(1, 0), Parent = loadLogo })
-criar("UIStroke", { Color = DESTAQUE, Thickness = 1.5, Parent = loadLogo })
+    Position = UDim2.new(0.5, 0, 0, 5),
+    Size = UDim2.fromOffset(62, 62),
+    BackgroundColor3 = SUPERFICIE,
+    BackgroundTransparency = 0,
+    Image = "rbxthumb://type=Asset&id=" .. LOGO_ID .. "&w=150&h=150",
+    ScaleType = Enum.ScaleType.Crop
+}, wrap)
+round(logoL, 31)
+line(logoL, BORDA, 0, 1)
 
-local loadTitulo = criar("TextLabel", {
-    Position = UDim2.new(0, 16, 0, 92),
-    Size = UDim2.new(1, -32, 0, 22),
+criar("TextLabel", {
+    Position = UDim2.new(0, 0, 0, 82),
+    Size = UDim2.new(1, 0, 0, 30),
     BackgroundTransparency = 1,
-    Font = Enum.Font.GothamBold,
     Text = "RD4X LAUNCHER",
     TextColor3 = TEXTO,
-    TextTransparency = 1,
-    TextSize = 15,
-    Parent = loadCard
-})
+    TextSize = 21,
+    Font = Enum.Font.GothamBold
+}, wrap)
 
-local loadStatus = criar("TextLabel", {
-    Position = UDim2.new(0, 16, 0, 116),
-    Size = UDim2.new(1, -32, 0, 18),
+local statusL = criar("TextLabel", {
+    Position = UDim2.new(0, 0, 0, 115),
+    Size = UDim2.new(1, 0, 0, 20),
     BackgroundTransparency = 1,
-    Font = Enum.Font.Gotham,
     Text = "Iniciando...",
     TextColor3 = CINZA,
-    TextTransparency = 1,
     TextSize = 11,
-    Parent = loadCard
-})
+    Font = Enum.Font.Gotham
+}, wrap)
 
-local barraTrilho = criar("Frame", {
-    AnchorPoint = Vector2.new(0.5, 0),
-    Position = UDim2.new(0.5, 0, 0, 152),
-    Size = UDim2.new(1, -48, 0, 6),
-    BackgroundColor3 = SUPERFICIE2,
-    BorderSizePixel = 0,
-    Parent = loadCard
-})
-criar("UICorner", { CornerRadius = UDim.new(1, 0), Parent = barraTrilho })
+local barraBg = criar("Frame", {
+    Position = UDim2.new(0.08, 0, 0, 158),
+    Size = UDim2.new(0.84, 0, 0, 4),
+    BackgroundColor3 = BORDA,
+    BorderSizePixel = 0
+}, wrap)
+round(barraBg, 4)
 
-local barraPreenchimento = criar("Frame", {
-    Size = UDim2.new(0, 0, 1, 0),
+local barra = criar("Frame", {
+    Size = UDim2.fromScale(0, 1),
     BackgroundColor3 = DESTAQUE,
-    BorderSizePixel = 0,
-    Parent = barraTrilho
-})
-criar("UICorner", { CornerRadius = UDim.new(1, 0), Parent = barraPreenchimento })
+    BorderSizePixel = 0
+}, barraBg)
+round(barra, 4)
 
-local loadPorcentagem = criar("TextLabel", {
-    Position = UDim2.new(0, 16, 0, 166),
-    Size = UDim2.new(1, -32, 0, 16),
+local pct = criar("TextLabel", {
+    Position = UDim2.new(0, 0, 0, 170),
+    Size = UDim2.new(1, 0, 0, 18),
     BackgroundTransparency = 1,
-    Font = Enum.Font.GothamMedium,
     Text = "0%",
     TextColor3 = CINZA,
-    TextTransparency = 1,
-    TextSize = 11,
-    Parent = loadCard
-})
-
-animar(loadCard, 0.45, { BackgroundTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) })
-animar(loadLogo, 0.45, { ImageTransparency = 0 })
-animar(loadTitulo, 0.45, { TextTransparency = 0 })
-animar(loadStatus, 0.45, { TextTransparency = 0 })
-animar(loadPorcentagem, 0.45, { TextTransparency = 0 })
+    TextSize = 10,
+    Font = Enum.Font.GothamMedium
+}, wrap)
 
 local mensagens = {
-    { 0.15, "Verificando ambiente..." },
-    { 0.45, "Carregando modulos..." },
-    { 0.75, "Preparando interface..." },
-    { 0.95, "Quase pronto..." }
+    {0,    "Iniciando..."},
+    {0.15, "Verificando ambiente..."},
+    {0.45, "Carregando módulos..."},
+    {0.75, "Preparando interface..."},
+    {0.95, "Quase pronto..."}
 }
 
-local tempoDecorrido = 0
-while tempoDecorrido < TEMPO_LOAD do
-    local dt = task.wait()
-    tempoDecorrido = tempoDecorrido + dt
-    local progresso = math.clamp(tempoDecorrido / TEMPO_LOAD, 0, 1)
-
-    barraPreenchimento.Size = UDim2.new(progresso, 0, 1, 0)
-    loadPorcentagem.Text = tostring(math.floor(progresso * 100)) .. "%"
-
-    for _, item in ipairs(mensagens) do
-        if progresso >= item[1] then
-            loadStatus.Text = item[2]
+local vivo = true
+task.spawn(function()
+    local inicio = os.clock()
+    while vivo and loadGui.Parent do
+        local progresso = math.clamp((os.clock() - inicio) / TEMPO_LOAD, 0, 1)
+        barra.Size = UDim2.fromScale(progresso, 1)
+        pct.Text = math.floor(progresso * 100) .. "%"
+        for _, item in ipairs(mensagens) do
+            if progresso >= item[1] then
+                statusL.Text = item[2]
+            end
         end
+        if progresso >= 1 then break end
+        task.wait(0.03)
     end
-end
 
-barraPreenchimento.Size = UDim2.new(1, 0, 1, 0)
-loadPorcentagem.Text = "100%"
-loadStatus.Text = "Pronto"
-task.wait(0.25)
-
-animar(loadFundo, 0.35, { BackgroundTransparency = 1 })
-for _, desc in ipairs(loadCard:GetDescendants()) do
-    if desc:IsA("TextLabel") then
-        animar(desc, 0.25, { TextTransparency = 1 })
-    elseif desc:IsA("ImageLabel") then
-        animar(desc, 0.25, { ImageTransparency = 1 })
-    elseif desc:IsA("Frame") then
-        animar(desc, 0.25, { BackgroundTransparency = 1 })
+    if not loadGui.Parent then
+        limparMusicaLoad()
+        return
     end
-end
-animar(loadCard, 0.3, { BackgroundTransparency = 1, Position = UDim2.fromScale(0.5, 0.48) }).Completed:Wait()
-loadGui:Destroy()
+    pct.Text = "100%"
+    statusL.Text = "Pronto"
+    task.wait(0.2)
+    vivo = false
 
--- ============================================================================
--- ETAPA 2: LAUNCHER PRINCIPAL
--- ============================================================================
-local launcherGui = criar("ScreenGui", {
-    Name = "RD4X_Launcher",
-    ResetOnSpawn = false,
-    IgnoreGuiInset = true,
-    DisplayOrder = 100,
-    Parent = playerGui
-})
+    tw(bgLoad, 0.3, {BackgroundTransparency = 1})
+    tw(musicaLoad, 0.3, {Volume = 0})
+    task.wait(0.35)
+    limparMusicaLoad()
+    if loadGui.Parent then loadGui:Destroy() end
 
-local mainFundo = criar("Frame", {
-    Size = UDim2.fromScale(1, 1),
-    BackgroundColor3 = FUNDO,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Parent = launcherGui
-})
-animar(mainFundo, 0.4, { BackgroundTransparency = 0 })
+    -- ========================================================================
+    -- MENU PRINCIPAL
+    -- ========================================================================
+    local sg = criar("ScreenGui", {
+        Name = "RD4XLauncher",
+        IgnoreGuiInset = true,
+        ResetOnSpawn = false,
+        DisplayOrder = 9998
+    }, playerGui)
 
-local janela = criar("Frame", {
-    AnchorPoint = Vector2.new(0.5, 0.5),
-    Position = UDim2.fromScale(0.5, 0.52),
-    Size = UDim2.fromOffset(480, 310),
-    BackgroundColor3 = SUPERFICIE,
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    Parent = mainFundo
-})
-criar("UICorner", { CornerRadius = UDim.new(0, 14), Parent = janela })
-criar("UIStroke", { Color = BORDA, Thickness = 1, Parent = janela })
+    local ativo = true
+    local rodando = false
 
-local constraint = criar("UISizeConstraint", {
-    MaxSize = Vector2.new(520, 340),
-    MinSize = Vector2.new(300, 260),
-    Parent = janela
-})
-local _ = constraint
+    local fundo = criar("Frame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0
+    }, sg)
 
--- Cabecalho minimalista
-local cabecalho = criar("Frame", {
-    Size = UDim2.new(1, 0, 0, 56),
-    BackgroundTransparency = 1,
-    Parent = janela
-})
-
-local cabLogo = criar("ImageLabel", {
-    AnchorPoint = Vector2.new(0, 0.5),
-    Position = UDim2.new(0, 18, 0.5, 0),
-    Size = UDim2.fromOffset(32, 32),
-    BackgroundColor3 = SUPERFICIE2,
-    Image = logoUrl,
-    BorderSizePixel = 0,
-    Parent = cabecalho
-})
-criar("UICorner", { CornerRadius = UDim.new(1, 0), Parent = cabLogo })
-criar("UIStroke", { Color = BORDA, Thickness = 1, Parent = cabLogo })
-
-criar("TextLabel", {
-    Position = UDim2.new(0, 58, 0, 11),
-    Size = UDim2.new(1, -140, 0, 18),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.GothamBold,
-    Text = "RD4X",
-    TextColor3 = TEXTO,
-    TextSize = 14,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Parent = cabecalho
-})
-
-criar("TextLabel", {
-    Position = UDim2.new(0, 58, 0, 29),
-    Size = UDim2.new(1, -140, 0, 15),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.Gotham,
-    Text = "Selecione um script",
-    TextColor3 = CINZA,
-    TextSize = 11,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Parent = cabecalho
-})
-
--- Badge do jogador no canto superior direito
-local chipJogador = criar("Frame", {
-    AnchorPoint = Vector2.new(1, 0.5),
-    Position = UDim2.new(1, -18, 0.5, 0),
-    Size = UDim2.fromOffset(118, 28),
-    BackgroundColor3 = SUPERFICIE2,
-    BorderSizePixel = 0,
-    Parent = cabecalho
-})
-criar("UICorner", { CornerRadius = UDim.new(1, 0), Parent = chipJogador })
-criar("UIStroke", { Color = BORDA, Thickness = 1, Parent = chipJogador })
-
-local avatarImg = criar("ImageLabel", {
-    AnchorPoint = Vector2.new(0, 0.5),
-    Position = UDim2.new(0, 4, 0.5, 0),
-    Size = UDim2.fromOffset(20, 20),
-    BackgroundColor3 = FUNDO,
-    Image = avatarUrl,
-    BorderSizePixel = 0,
-    Parent = chipJogador
-})
-criar("UICorner", { CornerRadius = UDim.new(1, 0), Parent = avatarImg })
-
-criar("TextLabel", {
-    Position = UDim2.new(0, 28, 0, 0),
-    Size = UDim2.new(1, -34, 1, 0),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.GothamMedium,
-    Text = player.DisplayName,
-    TextColor3 = TEXTO,
-    TextSize = 10,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Parent = chipJogador
-})
-
--- Linha divisoria
-criar("Frame", {
-    Position = UDim2.new(0, 18, 0, 56),
-    Size = UDim2.new(1, -36, 0, 1),
-    BackgroundColor3 = BORDA,
-    BorderSizePixel = 0,
-    Parent = janela
-})
-
--- Area de opcoes
-local listaOpcoes = criar("Frame", {
-    Position = UDim2.new(0, 18, 0, 70),
-    Size = UDim2.new(1, -36, 1, -118),
-    BackgroundTransparency = 1,
-    Parent = janela
-})
-
-local layoutLista = criar("UIListLayout", {
-    Padding = UDim.new(0, 10),
-    FillDirection = Enum.FillDirection.Vertical,
-    Parent = listaOpcoes
-})
-local _ = layoutLista
-
-local function criarCartaoScript(titulo, subtitulo, destaqueVinho, aoClicar)
-    local cartao = criar("TextButton", {
-        Size = UDim2.new(1, 0, 0, 86),
-        BackgroundColor3 = SUPERFICIE2,
-        AutoButtonColor = false,
-        Text = "",
+    local main = criar("Frame", {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        Size = UDim2.fromScale(0.88, 0.76),
+        BackgroundColor3 = FUNDO,
+        BackgroundTransparency = 0,
         BorderSizePixel = 0,
-        Parent = listaOpcoes
-    })
-    criar("UICorner", { CornerRadius = UDim.new(0, 10), Parent = cartao })
+        ClipsDescendants = true
+    }, fundo)
+    criar("UISizeConstraint", {
+        MinSize = Vector2.new(300, 300),
+        MaxSize = Vector2.new(560, 460)
+    }, main)
+    round(main, 14)
+    line(main, BORDA, 0, 1)
 
-    local stroke = criar("UIStroke", {
-        Color = destaqueVinho and DESTAQUE2 or BORDA,
-        Thickness = 1,
-        Parent = cartao
-    })
+    -- Cabeçalho
+    local header = criar("Frame", {
+        Position = UDim2.fromOffset(0, 0),
+        Size = UDim2.new(1, 0, 0, 70),
+        BackgroundTransparency = 1
+    }, main)
 
-    local indicador = criar("Frame", {
-        AnchorPoint = Vector2.new(0, 0.5),
-        Position = UDim2.new(0, 14, 0.5, 0),
-        Size = UDim2.fromOffset(4, 42),
-        BackgroundColor3 = destaqueVinho and DESTAQUE or CINZA,
-        BorderSizePixel = 0,
-        Parent = cartao
-    })
-    criar("UICorner", { CornerRadius = UDim.new(1, 0), Parent = indicador })
+    local logoM = criar("ImageLabel", {
+        Position = UDim2.fromOffset(18, 14),
+        Size = UDim2.fromOffset(42, 42),
+        BackgroundColor3 = SUPERFICIE,
+        Image = "rbxthumb://type=Asset&id=" .. LOGO_ID .. "&w=150&h=150",
+        ScaleType = Enum.ScaleType.Crop
+    }, header)
+    round(logoM, 21)
+    line(logoM, BORDA, 0, 1)
 
     criar("TextLabel", {
-        Position = UDim2.new(0, 28, 0, 18),
-        Size = UDim2.new(1, -110, 0, 22),
+        Position = UDim2.fromOffset(72, 15),
+        Size = UDim2.new(1, -130, 0, 22),
         BackgroundTransparency = 1,
-        Font = Enum.Font.GothamBold,
-        Text = titulo,
+        Text = "RD4X LAUNCHER",
         TextColor3 = TEXTO,
         TextSize = 15,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Parent = cartao
-    })
-
-    criar("TextLabel", {
-        Position = UDim2.new(0, 28, 0, 42),
-        Size = UDim2.new(1, -110, 0, 20),
-        BackgroundTransparency = 1,
-        Font = Enum.Font.Gotham,
-        Text = subtitulo,
-        TextColor3 = CINZA,
-        TextSize = 12,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Parent = cartao
-    })
-
-    local acaoPill = criar("Frame", {
-        AnchorPoint = Vector2.new(1, 0.5),
-        Position = UDim2.new(1, -16, 0.5, 0),
-        Size = UDim2.fromOffset(74, 30),
-        BackgroundColor3 = destaqueVinho and DESTAQUE or FUNDO,
-        BorderSizePixel = 0,
-        Parent = cartao
-    })
-    criar("UICorner", { CornerRadius = UDim.new(0, 7), Parent = acaoPill })
-    criar("UIStroke", {
-        Color = destaqueVinho and DESTAQUE or BORDA,
-        Thickness = 1,
-        Parent = acaoPill
-    })
-
-    criar("TextLabel", {
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
-        Text = "Executar",
+        TextXAlignment = Enum.TextXAlignment.Left
+    }, header)
+
+    criar("TextLabel", {
+        Position = UDim2.fromOffset(73, 38),
+        Size = UDim2.new(1, -135, 0, 16),
+        BackgroundTransparency = 1,
+        Text = "Escolha um script para executar",
+        TextColor3 = CINZA,
+        TextSize = 10,
+        Font = Enum.Font.Gotham,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, header)
+
+    local close = criar("ImageButton", {
+        Position = UDim2.new(1, -43, 0, 23),
+        Size = UDim2.fromOffset(22, 22),
+        BackgroundTransparency = 1,
+        Image = IC_CLOSE,
+        ImageColor3 = CINZA,
+        AutoButtonColor = false
+    }, header)
+    close.MouseEnter:Connect(function()
+        tw(close, 0.12, {ImageColor3 = TEXTO})
+    end)
+    close.MouseLeave:Connect(function()
+        tw(close, 0.12, {ImageColor3 = CINZA})
+    end)
+
+    local divisor = criar("Frame", {
+        Position = UDim2.new(0, 18, 0, 70),
+        Size = UDim2.new(1, -36, 0, 1),
+        BackgroundColor3 = BORDA,
+        BorderSizePixel = 0
+    }, main)
+    round(divisor, 1)
+
+    -- Identificação do jogo
+    local statusJogo = criar("Frame", {
+        Position = UDim2.new(0, 18, 0, 82),
+        Size = UDim2.new(1, -36, 0, 34),
+        BackgroundColor3 = SUPERFICIE,
+        BorderSizePixel = 0
+    }, main)
+    round(statusJogo, 8)
+
+    local dot = criar("Frame", {
+        Position = UDim2.fromOffset(12, 12),
+        Size = UDim2.fromOffset(9, 9),
+        BackgroundColor3 = (jogo == "Universal") and CINZA or VERDE,
+        BorderSizePixel = 0
+    }, statusJogo)
+    round(dot, 9)
+
+    criar("TextLabel", {
+        Position = UDim2.fromOffset(30, 0),
+        Size = UDim2.new(1, -40, 1, 0),
+        BackgroundTransparency = 1,
+        Text = textoJogo,
         TextColor3 = TEXTO,
         TextSize = 11,
-        Parent = acaoPill
-    })
+        Font = Enum.Font.GothamMedium,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd
+    }, statusJogo)
 
-    cartao.MouseEnter:Connect(function()
-        animar(cartao, 0.18, { BackgroundColor3 = Color3.fromRGB(37, 37, 44) })
-        animar(stroke, 0.18, { Color = DESTAQUE })
-    end)
+    -- Abas
+    local abaBar = criar("Frame", {
+        Position = UDim2.new(0, 18, 0, 128),
+        Size = UDim2.new(1, -36, 0, 39),
+        BackgroundColor3 = SUPERFICIE,
+        BorderSizePixel = 0
+    }, main)
+    round(abaBar, 8)
 
-    cartao.MouseLeave:Connect(function()
-        animar(cartao, 0.18, { BackgroundColor3 = SUPERFICIE2 })
-        animar(stroke, 0.18, { Color = destaqueVinho and DESTAQUE2 or BORDA })
-    end)
+    criar("UIListLayout", {
+        FillDirection = Enum.FillDirection.Horizontal,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        VerticalAlignment = Enum.VerticalAlignment.Center,
+        Padding = UDim.new(0, 4),
+        SortOrder = Enum.SortOrder.LayoutOrder
+    }, abaBar)
+    criar("UIPadding", {
+        PaddingLeft = UDim.new(0, 4),
+        PaddingRight = UDim.new(0, 4),
+        PaddingTop = UDim.new(0, 4),
+        PaddingBottom = UDim.new(0, 4)
+    }, abaBar)
 
-    cartao.MouseButton1Click:Connect(function()
-        tocarSom(SOM_CLICK, 0.45)
-        aoClicar(cartao, acaoPill)
-    end)
+    local content = criar("Frame", {
+        Position = UDim2.new(0, 18, 0, 181),
+        Size = UDim2.new(1, -36, 1, -211),
+        BackgroundTransparency = 1
+    }, main)
 
-    return cartao
-end
+    local paineis, abas = {}, {}
 
--- Rodape com jogo atual e botao fechar
-local rodape = criar("Frame", {
-    AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, 18, 1, -12),
-    Size = UDim2.new(1, -36, 0, 28),
-    BackgroundTransparency = 1,
-    Parent = janela
-})
-
-local statusRodape = criar("TextLabel", {
-    AnchorPoint = Vector2.new(0, 0.5),
-    Position = UDim2.new(0, 0, 0.5, 0),
-    Size = UDim2.new(1, -84, 1, 0),
-    BackgroundTransparency = 1,
-    Font = Enum.Font.Gotham,
-    Text = "Jogo: " .. nomeJogo,
-    TextColor3 = CINZA,
-    TextSize = 11,
-    TextTruncate = Enum.TextTruncate.AtEnd,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Parent = rodape
-})
-
-local btnFechar = criar("TextButton", {
-    AnchorPoint = Vector2.new(1, 0.5),
-    Position = UDim2.new(1, 0, 0.5, 0),
-    Size = UDim2.fromOffset(74, 26),
-    BackgroundColor3 = SUPERFICIE2,
-    AutoButtonColor = false,
-    Font = Enum.Font.GothamMedium,
-    Text = "Fechar",
-    TextColor3 = CINZA,
-    TextSize = 11,
-    BorderSizePixel = 0,
-    Parent = rodape
-})
-criar("UICorner", { CornerRadius = UDim.new(0, 6), Parent = btnFechar })
-criar("UIStroke", { Color = BORDA, Thickness = 1, Parent = btnFechar })
-
-btnFechar.MouseEnter:Connect(function()
-    animar(btnFechar, 0.15, { TextColor3 = TEXTO })
-end)
-btnFechar.MouseLeave:Connect(function()
-    animar(btnFechar, 0.15, { TextColor3 = CINZA })
-end)
-
-local executando = false
-
-local function iniciarScript(url, rotulo, pill)
-    if executando then return end
-    executando = true
-
-    local pillLabel = pill and pill:FindFirstChildOfClass("TextLabel")
-    if pillLabel then pillLabel.Text = "..." end
-    statusRodape.TextColor3 = CINZA
-    statusRodape.Text = "Carregando " .. rotulo .. "..."
-
-    pararMusica()
-
-    animar(janela, 0.3, { BackgroundTransparency = 1, Position = UDim2.fromScale(0.5, 0.48) })
-    animar(mainFundo, 0.3, { BackgroundTransparency = 1 }).Completed:Wait()
-    launcherGui:Destroy()
-
-    local ok, erro = pcall(function()
-        loadstring(game:HttpGet(url))()
-    end)
-
-    if not ok then
-        warn("[RD4X Launcher] Falha ao carregar " .. rotulo .. ": " .. tostring(erro))
-    end
-end
-
-local function atualizarEstadoBotaoBrookhaven(cartao, pill, labelAcao)
-    if not cartao or not cartao.Parent then return end
-    local bloqueado, segRestantes = verificarBloqueioBrookhavenAtivo()
-    if bloqueado then
-        statusRodape.TextColor3 = Color3.fromRGB(248, 113, 113)
-        statusRodape.Text = "Brookhaven bloqueado por atualizacao (" .. tostring(segRestantes) .. "s)"
-        if labelAcao then
-            labelAcao.Text = tostring(segRestantes) .. "s"
+    local function selecionar(nome)
+        for n, painel in pairs(paineis) do
+            painel.Visible = (n == nome)
         end
-        if pill then
-            pill.BackgroundColor3 = DESTAQUE2
-        end
-    else
-        if labelAcao then
-            labelAcao.Text = "Executar"
-        end
-        if pill then
-            pill.BackgroundColor3 = DESTAQUE
-        end
-        if not executando and statusRodape.Text:find("bloqueado") then
-            statusRodape.TextColor3 = CINZA
-            statusRodape.Text = "Jogo: " .. nomeJogo
+        for n, dados in pairs(abas) do
+            local selecionada = (n == nome)
+            tw(dados.btn, 0.14, {
+                BackgroundColor3 = selecionada and DESTAQUE2 or SUPERFICIE,
+                TextColor3 = selecionada and TEXTO or CINZA
+            })
+            tw(dados.indicador, 0.14, {
+                BackgroundTransparency = selecionada and 0 or 1
+            })
         end
     end
-end
 
-local cartaoBrookhaven, pillBrookhaven, labelBrookhaven
+    local function novaAba(nome, ordem)
+        local btn = criar("TextButton", {
+            Size = UDim2.new(0.25, -5, 1, 0),
+            BackgroundColor3 = SUPERFICIE,
+            Text = nome,
+            TextColor3 = CINZA,
+            TextSize = 10,
+            Font = Enum.Font.GothamSemibold,
+            AutoButtonColor = false,
+            LayoutOrder = ordem
+        }, abaBar)
+        round(btn, 6)
 
-cartaoBrookhaven = criarCartaoScript(
-    "Brookhaven Hub",
-    "Script principal para Brookhaven RP",
-    true,
-    function(_, pill)
-        if executando then return end
-        local pillLabel = pill and pill:FindFirstChildOfClass("TextLabel")
-        if pillLabel then pillLabel.Text = "..." end
+        local indicador = criar("Frame", {
+            AnchorPoint = Vector2.new(0.5, 1),
+            Position = UDim2.new(0.5, 0, 1, -2),
+            Size = UDim2.new(0.32, 0, 0, 2),
+            BackgroundColor3 = Color3.fromRGB(190, 105, 122),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0
+        }, btn)
+        round(indicador, 2)
 
-        local bloqueado, segRestantes = consultarBloqueioNaApi()
-        if bloqueado then
-            tocarSom(SOM_CLICK, 0.35)
-            statusRodape.TextColor3 = Color3.fromRGB(248, 113, 113)
-            statusRodape.Text = "Bloqueado globalmente: aguarde " .. tostring(segRestantes) .. "s..."
-            if pillLabel then
-                pillLabel.Text = tostring(segRestantes) .. "s"
+        local painel = criar("ScrollingFrame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            ScrollBarThickness = 2,
+            ScrollBarImageColor3 = CINZA,
+            ScrollBarImageTransparency = 0.35,
+            Visible = false
+        }, content)
+        criar("UIListLayout", {
+            Padding = UDim.new(0, 8),
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+            SortOrder = Enum.SortOrder.LayoutOrder
+        }, painel)
+        criar("UIPadding", {
+            PaddingTop = UDim.new(0, 3),
+            PaddingBottom = UDim.new(0, 8),
+            PaddingLeft = UDim.new(0, 2),
+            PaddingRight = UDim.new(0, 2)
+        }, painel)
+
+        paineis[nome] = painel
+        abas[nome] = {btn = btn, indicador = indicador}
+        btn.MouseButton1Click:Connect(function()
+            tocarClick()
+            selecionar(nome)
+        end)
+        return painel
+    end
+
+    local pBrook = novaAba("Brookhaven", 1)
+    local pUniv  = novaAba("Universal", 2)
+    local pPop   = novaAba("Populares", 3)
+    local pOut   = novaAba("Outros", 4)
+
+    -- Avisos discretos
+    local function toast(mensagem)
+        local aviso = criar("Frame", {
+            AnchorPoint = Vector2.new(0.5, 1),
+            Position = UDim2.new(0.5, 0, 1, -16),
+            Size = UDim2.fromOffset(310, 40),
+            BackgroundColor3 = SUPERFICIE2,
+            BorderSizePixel = 0,
+            ZIndex = 50
+        }, sg)
+        round(aviso, 8)
+        line(aviso, BORDA, 0, 1)
+        criar("TextLabel", {
+            Position = UDim2.fromOffset(12, 0),
+            Size = UDim2.new(1, -24, 1, 0),
+            BackgroundTransparency = 1,
+            Text = mensagem,
+            TextColor3 = TEXTO,
+            TextSize = 10,
+            Font = Enum.Font.GothamMedium,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextWrapped = true,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+            ZIndex = 51
+        }, aviso)
+        task.delay(3, function()
+            if aviso and aviso.Parent then
+                tw(aviso, 0.2, {BackgroundTransparency = 1})
+                task.wait(0.22)
+                if aviso.Parent then aviso:Destroy() end
             end
-            return
+        end)
+    end
+
+    -- Item da biblioteca
+    local function addScript(painel, icone, titulo, subtitulo, url, bloquearComCountdown)
+        local btn = criar("TextButton", {
+            Size = UDim2.new(1, -4, 0, 60),
+            BackgroundColor3 = SUPERFICIE,
+            BorderSizePixel = 0,
+            Text = "",
+            AutoButtonColor = false
+        }, painel)
+        round(btn, 9)
+        local borda = line(btn, BORDA, 0, 1)
+
+        local icBg = criar("Frame", {
+            Position = UDim2.new(0, 11, 0.5, -18),
+            Size = UDim2.fromOffset(36, 36),
+            BackgroundColor3 = SUPERFICIE2,
+            BorderSizePixel = 0
+        }, btn)
+        round(icBg, 8)
+
+        criar("ImageLabel", {
+            Position = UDim2.fromOffset(6, 6),
+            Size = UDim2.new(1, -12, 1, -12),
+            BackgroundTransparency = 1,
+            Image = icone,
+            ScaleType = Enum.ScaleType.Fit
+        }, icBg)
+
+        local label = criar("TextLabel", {
+            Position = UDim2.fromOffset(59, 11),
+            Size = UDim2.new(1, -100, 0, 18),
+            BackgroundTransparency = 1,
+            Text = titulo,
+            TextColor3 = TEXTO,
+            TextSize = 12,
+            Font = Enum.Font.GothamSemibold,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd
+        }, btn)
+
+        local sublabel = criar("TextLabel", {
+            Position = UDim2.fromOffset(59, 31),
+            Size = UDim2.new(1, -100, 0, 16),
+            BackgroundTransparency = 1,
+            Text = subtitulo,
+            TextColor3 = CINZA,
+            TextSize = 10,
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd
+        }, btn)
+
+        local seta = criar("TextLabel", {
+            Position = UDim2.new(1, -30, 0, 0),
+            Size = UDim2.fromOffset(18, 60),
+            BackgroundTransparency = 1,
+            Text = "›",
+            TextColor3 = CINZA,
+            TextSize = 21,
+            Font = Enum.Font.Gotham,
+            TextXAlignment = Enum.TextXAlignment.Center
+        }, btn)
+
+        -- Barreira escura com contagem por cima do botão
+        local barreira = criar("Frame", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundColor3 = Color3.fromRGB(8, 8, 11),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            Visible = false,
+            ZIndex = 10
+        }, btn)
+        round(barreira, 9)
+
+        local contadorBarreira = criar("TextLabel", {
+            Size = UDim2.new(1, -16, 1, 0),
+            Position = UDim2.fromOffset(8, 0),
+            BackgroundTransparency = 1,
+            Text = "",
+            TextColor3 = TEXTO,
+            TextSize = 10,
+            Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            TextWrapped = true,
+            ZIndex = 11
+        }, barreira)
+
+        local bloqueado = false
+
+        local function atualizarEstadoBloqueio()
+            if not bloquearComCountdown then
+                bloqueado = false
+                barreira.Visible = false
+                return
+            end
+
+            local emBloqueio, restante = verificarBloqueioBrookhavenAtivo()
+
+            if emBloqueio then
+                if not bloqueado then
+                    bloqueado = true
+                    barreira.Visible = true
+                    barreira.BackgroundTransparency = 1
+                    contadorBarreira.TextTransparency = 1
+                    tw(barreira, 0.15, {BackgroundTransparency = 0.28})
+                    tw(contadorBarreira, 0.15, {TextTransparency = 0})
+                    tw(borda, 0.15, {Color = DESTAQUE2})
+                end
+                contadorBarreira.Text = "Atualização em andamento  ·  liberado em " .. tostring(restante) .. "s"
+            elseif bloqueado then
+                bloqueado = false
+                tw(barreira, 0.22, {BackgroundTransparency = 1})
+                tw(contadorBarreira, 0.22, {TextTransparency = 1})
+                tw(borda, 0.22, {Color = BORDA})
+                task.delay(0.24, function()
+                    if not bloqueado and barreira and barreira.Parent then
+                        barreira.Visible = false
+                    end
+                end)
+            end
         end
 
-        iniciarScript(URL_BROOKHAVEN, "Brookhaven Hub", pill)
-    end
-)
+        if bloquearComCountdown then
+            task.spawn(function()
+                while ativo and sg.Parent and btn.Parent do
+                    atualizarEstadoBloqueio()
+                    task.wait(0.2)
+                end
+            end)
+        end
 
-pillBrookhaven = cartaoBrookhaven:FindFirstChild("Frame")
-for _, child in ipairs(cartaoBrookhaven:GetChildren()) do
-    if child:IsA("Frame") and child.Size.X.Offset == 74 then
-        pillBrookhaven = child
-        labelBrookhaven = child:FindFirstChildOfClass("TextLabel")
-        break
-    end
-end
+        btn.MouseEnter:Connect(function()
+            if rodando or bloqueado then return end
+            tw(btn, 0.12, {BackgroundColor3 = SUPERFICIE2})
+            tw(borda, 0.12, {Color = Color3.fromRGB(75, 72, 80)})
+            tw(seta, 0.12, {TextColor3 = TEXTO})
+        end)
+        btn.MouseLeave:Connect(function()
+            if rodando or bloqueado then return end
+            tw(btn, 0.12, {BackgroundColor3 = SUPERFICIE})
+            tw(borda, 0.12, {Color = BORDA})
+            tw(seta, 0.12, {TextColor3 = CINZA})
+        end)
 
-task.spawn(function()
-    pcall(consultarBloqueioNaApi)
-    while launcherGui.Parent and not executando do
-        atualizarEstadoBotaoBrookhaven(cartaoBrookhaven, pillBrookhaven, labelBrookhaven)
-        task.wait(1)
+        local function restaurarBotao()
+            rodando = false
+            label.Text = titulo
+            sublabel.Text = subtitulo
+            seta.Text = "›"
+        end
+
+        btn.MouseButton1Click:Connect(function()
+            if rodando then return end
+
+            if bloqueado then
+                local _, rest = verificarBloqueioBrookhavenAtivo()
+                toast("Atualização em andamento. Tente novamente em " .. tostring(math.max(1, rest)) .. "s.")
+                return
+            end
+
+            rodando = true
+            tocarClick()
+
+            -- Consulta global na API (somente nos scripts do Brookhaven)
+            if bloquearComCountdown then
+                label.Text = "Verificando atualização..."
+                sublabel.Text = "Aguarde um instante"
+                seta.Text = ""
+
+                local emBloqueio, restante = consultarBloqueioComTimeout(6)
+                if emBloqueio then
+                    restaurarBotao()
+                    atualizarEstadoBloqueio()
+                    toast("Atualização em andamento. Liberado em " .. tostring(math.max(1, restante)) .. "s.")
+                    return
+                end
+            end
+
+            label.Text = "Carregando script..."
+            sublabel.Text = "Baixando e preparando"
+            seta.Text = ""
+
+            local okCarregar, resultado = pcall(function()
+                local codigo = game:HttpGet(url)
+                local fn, erroCompilar = loadstring(codigo)
+                if not fn then
+                    error(erroCompilar or "loadstring retornou nil", 0)
+                end
+                return fn
+            end)
+
+            if not okCarregar then
+                restaurarBotao()
+                toast("Não foi possível carregar o script. " .. tostring(resultado):sub(1, 70))
+                return
+            end
+
+            -- Executa em segundo plano para o launcher fechar mesmo se o hub demorar
+            task.spawn(function()
+                local okExec, erroExec = pcall(resultado)
+                if not okExec then
+                    warn("[RD4X Launcher] Erro ao executar " .. titulo .. ": " .. tostring(erroExec))
+                end
+            end)
+
+            ativo = false
+            tw(fundo, 0.22, {BackgroundTransparency = 1})
+            tw(main, 0.22, {BackgroundTransparency = 1})
+            task.wait(0.24)
+            if sg.Parent then sg:Destroy() end
+        end)
     end
+
+    addScript(pBrook, IC_HOME, "Brookhaven RP  ·  Português 🇧🇷", "Hub completo para Brookhaven RP", URL_BROOKHAVEN, true)
+    addScript(pBrook, IC_HOME, "Brookhaven RP  ·  English 🇺🇸", "Full hub for Brookhaven RP", URL_BROOKHAVEN_EN, true)
+    addScript(pPop, IC_BOMB, "Pass or Explode Hub", "Módulo de explosão e ação rápida", URL_PASS_EXPLODE, false)
+
+    local function vazio(painel, titulo, descricao)
+        local card = criar("Frame", {
+            Size = UDim2.new(1, -4, 0, 104),
+            BackgroundColor3 = SUPERFICIE,
+            BorderSizePixel = 0
+        }, painel)
+        round(card, 9)
+        line(card, BORDA, 0, 1)
+
+        criar("TextLabel", {
+            Position = UDim2.new(0, 14, 0, 19),
+            Size = UDim2.new(1, -28, 0, 22),
+            BackgroundTransparency = 1,
+            Text = titulo,
+            TextColor3 = TEXTO,
+            TextSize = 12,
+            Font = Enum.Font.GothamSemibold,
+            TextXAlignment = Enum.TextXAlignment.Left
+        }, card)
+
+        criar("TextLabel", {
+            Position = UDim2.new(0, 14, 0, 44),
+            Size = UDim2.new(1, -28, 0, 42),
+            BackgroundTransparency = 1,
+            Text = descricao,
+            TextColor3 = CINZA,
+            TextSize = 10,
+            Font = Enum.Font.Gotham,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Top
+        }, card)
+    end
+
+    vazio(pUniv, "RD4X Universal", "Em breve: novos scripts universais serão adicionados aqui.")
+    vazio(pOut, "Outros jogos", "Por enquanto, há scripts disponíveis apenas para Brookhaven e Pass or Explode.")
+
+    -- Rodapé
+    criar("TextLabel", {
+        AnchorPoint = Vector2.new(0.5, 1),
+        Position = UDim2.new(0.5, 0, 1, -7),
+        Size = UDim2.new(1, -36, 0, 14),
+        BackgroundTransparency = 1,
+        Text = "RD4X Team  ·  v1.0",
+        TextColor3 = CINZA,
+        TextSize = 8,
+        Font = Enum.Font.Gotham
+    }, main)
+
+    local alvo = jogo
+    if not paineis[alvo] then alvo = "Universal" end
+    selecionar(alvo)
+
+    local function fechar()
+        if not ativo then return end
+        tocarClick()
+        ativo = false
+        tw(fundo, 0.2, {BackgroundTransparency = 1})
+        tw(main, 0.2, {BackgroundTransparency = 1})
+        task.wait(0.22)
+        if sg.Parent then sg:Destroy() end
+    end
+    close.MouseButton1Click:Connect(fechar)
+
+    -- Entrada curta e sem efeitos de impacto
+    main.Size = UDim2.fromScale(0.85, 0.73)
+    fundo.BackgroundTransparency = 1
+    tw(fundo, 0.22, {BackgroundTransparency = 0.38})
+    tw(main, 0.24, {Size = UDim2.fromScale(0.88, 0.76)})
+
+    -- Sincroniza o bloqueio global com a API assim que o menu abre
+    task.spawn(function()
+        pcall(consultarBloqueioNaApi)
+    end)
 end)
-
-criarCartaoScript(
-    "Pass Explode",
-    "Modulo de explosao / acao rapida",
-    false,
-    function(_, pill)
-        iniciarScript(URL_PASS_EXPLODE, "Pass Explode", pill)
-    end
-)
-
-btnFechar.MouseButton1Click:Connect(function()
-    if executando then return end
-    executando = true
-    tocarSom(SOM_CLICK, 0.35)
-    pararMusica()
-    animar(janela, 0.25, { BackgroundTransparency = 1, Position = UDim2.fromScale(0.5, 0.52) })
-    animar(mainFundo, 0.25, { BackgroundTransparency = 1 }).Completed:Wait()
-    launcherGui:Destroy()
-end)
-
--- Animacao de entrada limpa
-animar(janela, 0.4, { BackgroundTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) })
-statusRodape.TextColor3 = VERDE
-statusRodape.Text = "Pronto  •  " .. nomeJogo 
+ 
