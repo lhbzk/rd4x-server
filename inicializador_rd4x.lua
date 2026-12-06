@@ -142,13 +142,17 @@ end
 
 local function criar(classe, props, pai)
     local inst = Instance.new(classe)
+    local parent = pai
     for k, v in pairs(props or {}) do
-        if k ~= "Parent" then inst[k] = v end
+        if k == "Parent" then
+            parent = parent or v
+        else
+            inst[k] = v
+        end
     end
-    inst.Parent = pai
+    inst.Parent = parent
     return inst
 end
-
 local function animar(inst, tempo, props, estilo, direcao)
     local info = TweenInfo.new(
         tempo,
