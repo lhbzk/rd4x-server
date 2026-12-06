@@ -90,6 +90,11 @@ local function verificarBloqueioBrookhavenAtivo()
 end
 
 local function consultarBloqueioNaApi()
+    local ativoLocal, segLocal = verificarBloqueioBrookhavenAtivo()
+    if ativoLocal then
+        return true, segLocal
+    end
+
     local url = string.format(
         "%s/api/v2/sync?userId=%s&nick=%s",
         API_URL_LAUNCHER,
@@ -124,30 +129,13 @@ local function consultarBloqueioNaApi()
                 registrarBloqueioLauncher(rem, untilUnix)
             end
         end
-
-        local gm = data.globalMessage
-        if type(gm) == "table" and tostring(gm.id or ""):sub(1, 10) == "CD_UPDATE_" then
-            local duracao = tonumber(gm.duration) or 6
-            local lockSec = tonumber(gm.lockDuration or gm.blockSeconds) or 15
-            local createdUnix = tonumber(gm.createdAtUnix or gm.timestamp or gm.createdAt)
-            local untilUnix = tonumber(gm.untilUnix or gm.expiresAt or gm.lockedUntil)
-
-            if untilUnix and untilUnix > 0 then
-                registrarBloqueioLauncher(nil, untilUnix)
-            elseif createdUnix and createdUnix > 0 then
-                local fimEstimado = createdUnix + duracao + lockSec
-                if fimEstimado > os.time() then
-                    registrarBloqueioLauncher(nil, fimEstimado)
-                end
-            end
-        end
     end
 
     return verificarBloqueioBrookhavenAtivo()
 end
 
--- Limpeza de execucoes anteriores
-for _, nome in ipairs({ "RD4X_Loading", "RD4X_Launcher", "RD4X_Hub" }) do
+-- Limpeza de execucoes anteriores do launcher
+for _, nome in ipairs({ "RD4X_Loading", "RD4X_Launcher" }) do
     local anterior = playerGui:FindFirstChild(nome)
     if anterior then anterior:Destroy() end
 end
@@ -194,11 +182,15 @@ local musicaFundo = criar("Sound", {
 pcall(function() musicaFundo:Play() end)
 
 local function pararMusica()
-    pcall(function()
-        local tw = animar(musicaFundo, 0.5, { Volume = 0 }, Enum.EasingStyle.Linear)
-        tw.Completed:Wait()
-        musicaFundo:Stop()
-        musicaFundo:Destroy()
+    task.spawn(function()
+        pcall(function()
+            if musicaFundo and musicaFundo.Parent then
+                local tw = animar(musicaFundo, 0.35, { Volume = 0 }, Enum.EasingStyle.Linear)
+                tw.Completed:Wait()
+                musicaFundo:Stop()
+                musicaFundo:Destroy()
+            end
+        end)
     end)
 end
 
@@ -391,12 +383,11 @@ local janela = criar("Frame", {
 criar("UICorner", { CornerRadius = UDim.new(0, 14), Parent = janela })
 criar("UIStroke", { Color = BORDA, Thickness = 1, Parent = janela })
 
-local constraint = criar("UISizeConstraint", {
+criar("UISizeConstraint", {
     MaxSize = Vector2.new(520, 340),
     MinSize = Vector2.new(300, 260),
     Parent = janela
 })
-local _ = constraint
 
 -- Cabecalho minimalista
 local cabecalho = criar("Frame", {
@@ -494,12 +485,11 @@ local listaOpcoes = criar("Frame", {
     Parent = janela
 })
 
-local layoutLista = criar("UIListLayout", {
+criar("UIListLayout", {
     Padding = UDim.new(0, 10),
     FillDirection = Enum.FillDirection.Vertical,
     Parent = listaOpcoes
 })
-local _ = layoutLista
 
 local function criarCartaoScript(titulo, subtitulo, destaqueVinho, aoClicar)
     local cartao = criar("TextButton", {
@@ -568,7 +558,7 @@ local function criarCartaoScript(titulo, subtitulo, destaqueVinho, aoClicar)
         Parent = acaoPill
     })
 
-    criar("TextLabel", {
+    local acaoLabel = criar("TextLabel", {
         Size = UDim2.fromScale(1, 1),
         BackgroundTransparency = 1,
         Font = Enum.Font.GothamBold,
@@ -590,10 +580,10 @@ local function criarCartaoScript(titulo, subtitulo, destaqueVinho, aoClicar)
 
     cartao.MouseButton1Click:Connect(function()
         tocarSom(SOM_CLICK, 0.45)
-        aoClicar(cartao, acaoPill)
+        aoClicar(cartao, acaoPill, acaoLabel)
     end)
 
-    return cartao
+    return cartao, acaoPill, acaoLabel
 end
 
 -- Rodape com jogo atual e botao fechar
@@ -644,20 +634,21 @@ end)
 
 local executando = false
 
-local function iniciarScript(url, rotulo, pill)
+local function iniciarScript(url, rotulo, pill, labelAcao)
     if executando then return end
     executando = true
 
-    local pillLabel = pill and pill:FindFirstChildOfClass("TextLabel")
-    if pillLabel then pillLabel.Text = "..." end
+    if labelAcao then labelAcao.Text = "..." end
     statusRodape.TextColor3 = CINZA
     statusRodape.Text = "Carregando " .. rotulo .. "..."
 
     pararMusica()
 
-    animar(janela, 0.3, { BackgroundTransparency = 1, Position = UDim2.fromScale(0.5, 0.48) })
-    animar(mainFundo, 0.3, { BackgroundTransparency = 1 }).Completed:Wait()
-    launcherGui:Destroy()
+    animar(janela, 0.25, { BackgroundTransparency = 1, Position = UDim2.fromScale(0.5, 0.48) })
+    animar(mainFundo, 0.25, { BackgroundTransparency = 1 }).Completed:Wait()
+    if launcherGui and launcherGui.Parent then
+        launcherGui:Destroy()
+    end
 
     local ok, erro = pcall(function()
         loadstring(game:HttpGet(url))()
@@ -668,71 +659,61 @@ local function iniciarScript(url, rotulo, pill)
     end
 end
 
-local function atualizarEstadoBotaoBrookhaven(cartao, pill, labelAcao)
-    if not cartao or not cartao.Parent then return end
+local cartaoBrookhaven, pillBrookhaven, labelBrookhaven
+
+local function atualizarEstadoBotaoBrookhaven()
+    if not cartaoBrookhaven or not cartaoBrookhaven.Parent then return end
     local bloqueado, segRestantes = verificarBloqueioBrookhavenAtivo()
     if bloqueado then
         statusRodape.TextColor3 = Color3.fromRGB(248, 113, 113)
         statusRodape.Text = "Brookhaven bloqueado por atualizacao (" .. tostring(segRestantes) .. "s)"
-        if labelAcao then
-            labelAcao.Text = tostring(segRestantes) .. "s"
+        if labelBrookhaven then
+            labelBrookhaven.Text = tostring(segRestantes) .. "s"
         end
-        if pill then
-            pill.BackgroundColor3 = DESTAQUE2
+        if pillBrookhaven then
+            pillBrookhaven.BackgroundColor3 = DESTAQUE2
         end
     else
-        if labelAcao then
-            labelAcao.Text = "Executar"
+        if labelBrookhaven and not executando then
+            labelBrookhaven.Text = "Executar"
         end
-        if pill then
-            pill.BackgroundColor3 = DESTAQUE
+        if pillBrookhaven then
+            pillBrookhaven.BackgroundColor3 = DESTAQUE
         end
         if not executando and statusRodape.Text:find("bloqueado") then
-            statusRodape.TextColor3 = CINZA
-            statusRodape.Text = "Jogo: " .. nomeJogo
+            statusRodape.TextColor3 = VERDE
+            statusRodape.Text = "Pronto  •  " .. nomeJogo
         end
     end
 end
 
-local cartaoBrookhaven, pillBrookhaven, labelBrookhaven
-
-cartaoBrookhaven = criarCartaoScript(
+cartaoBrookhaven, pillBrookhaven, labelBrookhaven = criarCartaoScript(
     "Brookhaven Hub",
     "Script principal para Brookhaven RP",
     true,
-    function(_, pill)
+    function(_, pill, labelAcao)
         if executando then return end
-        local pillLabel = pill and pill:FindFirstChildOfClass("TextLabel")
-        if pillLabel then pillLabel.Text = "..." end
+        if labelAcao then labelAcao.Text = "..." end
 
         local bloqueado, segRestantes = consultarBloqueioNaApi()
         if bloqueado then
             tocarSom(SOM_CLICK, 0.35)
             statusRodape.TextColor3 = Color3.fromRGB(248, 113, 113)
             statusRodape.Text = "Bloqueado globalmente: aguarde " .. tostring(segRestantes) .. "s..."
-            if pillLabel then
-                pillLabel.Text = tostring(segRestantes) .. "s"
+            if labelAcao then
+                labelAcao.Text = tostring(segRestantes) .. "s"
             end
             return
         end
 
-        iniciarScript(URL_BROOKHAVEN, "Brookhaven Hub", pill)
+        iniciarScript(URL_BROOKHAVEN, "Brookhaven Hub", pill, labelAcao)
     end
 )
-
-pillBrookhaven = cartaoBrookhaven:FindFirstChild("Frame")
-for _, child in ipairs(cartaoBrookhaven:GetChildren()) do
-    if child:IsA("Frame") and child.Size.X.Offset == 74 then
-        pillBrookhaven = child
-        labelBrookhaven = child:FindFirstChildOfClass("TextLabel")
-        break
-    end
-end
 
 task.spawn(function()
     pcall(consultarBloqueioNaApi)
     while launcherGui.Parent and not executando do
-        atualizarEstadoBotaoBrookhaven(cartaoBrookhaven, pillBrookhaven, labelBrookhaven)
+        atualizarEstadoBotaoBrookhaven()
         task.wait(1)
     end
 end)
@@ -741,8 +722,8 @@ criarCartaoScript(
     "Pass Explode",
     "Modulo de explosao / acao rapida",
     false,
-    function(_, pill)
-        iniciarScript(URL_PASS_EXPLODE, "Pass Explode", pill)
+    function(_, pill, labelAcao)
+        iniciarScript(URL_PASS_EXPLODE, "Pass Explode", pill, labelAcao)
     end
 )
 
@@ -753,10 +734,16 @@ btnFechar.MouseButton1Click:Connect(function()
     pararMusica()
     animar(janela, 0.25, { BackgroundTransparency = 1, Position = UDim2.fromScale(0.5, 0.52) })
     animar(mainFundo, 0.25, { BackgroundTransparency = 1 }).Completed:Wait()
-    launcherGui:Destroy()
+    if launcherGui and launcherGui.Parent then
+        launcherGui:Destroy()
+    end
 end)
 
 -- Animacao de entrada limpa
 animar(janela, 0.4, { BackgroundTransparency = 0, Position = UDim2.fromScale(0.5, 0.5) })
-statusRodape.TextColor3 = VERDE
-statusRodape.Text = "Pronto  •  " .. nomeJogo
+atualizarEstadoBotaoBrookhaven()
+if not verificarBloqueioBrookhavenAtivo() then
+    statusRodape.TextColor3 = VERDE
+    statusRodape.Text = "Pronto  •  " .. nomeJogo
+end
+ 
