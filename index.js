@@ -68,7 +68,6 @@ const GUILD_ID = process.env.GUILD_ID || '';
 const DISCORD_CLIENT_ID = process.env.DISCORD_CLIENT_ID || '';
 const API_SECRET_KEY = process.env.API_SECRET_KEY || process.env.WORKER_API_KEY || '';
 const CREATOR_ROBLOX_ID = 4200878493;
-const VIP_HWID_SELF_RESET_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7 dias
 const VIP_EARLY_RENEWAL_BONUS_MS = 2 * 24 * 60 * 60 * 1000; // +2 dias de bônus ao renovar antes de vencer
 
 // ============================================================
@@ -446,14 +445,7 @@ function construirCardVipCliente(nickReal, dados, titulo = '💎 Carteirinha VIP
       ? '🟢 Livre (pronto para vincular)'
       : `🔒 Vinculado (\`${String(dados.hwid).slice(0, 14)}...\`)`;
 
-  const ultimoReset = Number(dados.ultimoAutoResetHwid || 0);
-  const proxReset = ultimoReset + VIP_HWID_SELF_RESET_COOLDOWN_MS;
-  const resetDisponivel =
-    !ultimoReset || agora >= proxReset
-      ? '✅ Disponível agora'
-      : `⏳ Disponível <t:${Math.floor(proxReset / 1000)}:R>`;
-
-  const escudoStatus = dados.antiTarget ? '🛡️ Ativado (Protegido)' : '⚪ Desativado';
+  const escudoStatus = dados.antiTarget ? '🛡️ Ativado (Staff)' : '⚪ Desativado';
   const execucoesVip = Number(dados.execucoesVip || 0);
 
   return new EmbedBuilder()
@@ -465,12 +457,12 @@ function construirCardVipCliente(nickReal, dados, titulo = '💎 Carteirinha VIP
       { name: '🎮 Execuções VIP', value: `\`${execucoesVip}\``, inline: true },
       { name: '⏳ Validade', value: validade, inline: false },
       { name: '💻 Status do HWID', value: hwidStatus, inline: true },
-      { name: '🔄 Auto-Reset HWID', value: resetDisponivel, inline: true },
       { name: '🛡️ Escudo Anti-Target', value: escudoStatus, inline: true }
     )
-    .setFooter({ text: 'RD4X Hub • Experiência VIP Exclusiva' })
+    .setFooter({ text: 'RD4X Hub • Para reset de HWID, abra um ticket com a Staff' })
     .setTimestamp();
 }
+
 
 // ============================================================
 // SEGURANÇA HWID + LOG DETALHADO
@@ -1126,7 +1118,7 @@ app.post('/api/v2/commands', async (req, res) => {
   });
 });
 
-app.post('/api/v2/vip/settings', async (req, res) => {
+app.post('/api/v2/vip/settings', apiKeyAuth, async (req, res) => {
   const { nick, userId, antiTarget } = req.body || {};
   const identificador = String(nick || userId || '').trim();
   if (!identificador) {
@@ -1153,6 +1145,7 @@ app.post('/api/v2/vip/settings', async (req, res) => {
     }
   });
 });
+
 
 app.get('/api/v2/sync', (req, res) => {
   const userId = req.query.userId || req.query.userid || '';
@@ -2612,6 +2605,50 @@ client.on('messageCreate', async message => {
   }
 
   // ========================================================
+  // ESCUDO ANTI-TARGET (EXCLUSIVO ADMIN)
+  // ========================================================
+
+  if (comando === '!escudo') {
+    if (!admin) {
+      return message.reply('❌ Apenas administradores podem ativar ou desativar o Escudo Anti-Target!');
+    }
+
+    const nick = args[1];
+    const estado = (args[2] || '').toLowerCase();
+
+    if (!nick || !['on', 'off'].includes(estado)) {
+      return message.reply('⚠️ Use `!escudo [nick] [on/off]`');
+    }
+
+    const achado = buscarUsuarioVip(nick);
+    if (!achado) {
+      return message.reply(`❌ **${nick}** não possui cadastro VIP ativo.`);
+    }
+
+    const { chave: nickReal, dados } = achado;
+    dados.antiTarget = estado === 'on';
+    usuariosLiberados.set(nickReal, dados);
+
+    audit(message.author.tag, 'admin_toggle_shield', nickReal, { antiTarget: dados.antiTarget });
+    syncDB();
+
+    await enviarLogDiscord({
+      titulo: dados.antiTarget ? '🛡️ Escudo Anti-Target Ativado' : '⚪ Escudo Anti-Target Desativado',
+      cor: dados.antiTarget ? 0x2ecc71 : 0x95a5a6,
+      campos: [
+        { name: '👤 Nick Roblox', value: `\`${nickReal}\``, inline: true },
+        { name: '🛡️ Staff', value: `${message.author}`, inline: true }
+      ]
+    });
+
+    return message.reply(
+      dados.antiTarget
+        ? `🛡️ **Escudo Anti-Target ATIVADO** para **${nickReal}** por **${message.author.tag}**.`
+        : `⚪ **Escudo Anti-Target DESATIVADO** para **${nickReal}** por **${message.author.tag}**.`
+    );
+  }
+
+  // ========================================================
   // BLACKLIST / UNBLACKLIST / VERBLACKLIST
   // ========================================================
 
@@ -2884,13 +2921,14 @@ client.on('messageCreate', async message => {
             new EmbedBuilder()
               .setTitle('💎 Bem-vindo ao RD4X VIP!')
               .setColor(0xd4af37)
-              .setDescription(
+                            .setDescription(
                 `Seu acesso VIP foi ativado com sucesso!\n\n` +
                 `• **Nick Roblox:** \`${nick}\`\n` +
                 `• **Duração:** \`${tempo}\`\n` +
-                `• **Benefícios:** Auto-reset de HWID (a cada 7d), Escudo Anti-Target e Bônus de +2d na renovação antecipada.\n\n` +
-                `Use \`!meuvip\` ou \`/meu-vip\` a qualquer momento para gerenciar seu painel.`
+                `• **Benefícios:** Prioridade VIP nos comandos e Bônus de +2d na renovação antecipada.\n\n` +
+                `Use \`!meuvip\` ou \`/meu-vip\` a qualquer momento para consultar sua carteirinha.`
               )
+
               .setTimestamp()
           ]
         })
@@ -3580,23 +3618,14 @@ client.on('messageCreate', async message => {
     const { chave: nickReal, dados } = vinculados[0];
     const embedVip = construirCardVipCliente(nickReal, dados);
 
-    const rowVip = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`vip_reset_hwid:${nickReal}`)
-        .setLabel('Resetar Meu HWID')
-        .setEmoji('🔄')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId(`vip_toggle_shield:${nickReal}`)
-        .setLabel(dados.antiTarget ? 'Desativar Escudo' : 'Ativar Escudo')
-        .setEmoji('🛡️')
-        .setStyle(dados.antiTarget ? ButtonStyle.Danger : ButtonStyle.Success),
+        const rowVip = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`vip_renovar_rapido:${nickReal}`)
         .setLabel('Renovar (+2d Bônus)')
         .setEmoji('💎')
         .setStyle(ButtonStyle.Secondary)
     );
+
 
     return message.reply({
       embeds: [embedVip],
@@ -3776,23 +3805,14 @@ client.on('interactionCreate', async interaction => {
 
     const { chave: nickReal, dados } = vinculados[0];
     const embedVip = construirCardVipCliente(nickReal, dados);
-    const rowVip = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`vip_reset_hwid:${nickReal}`)
-        .setLabel('Resetar Meu HWID')
-        .setEmoji('🔄')
-        .setStyle(ButtonStyle.Primary),
-      new ButtonBuilder()
-        .setCustomId(`vip_toggle_shield:${nickReal}`)
-        .setLabel(dados.antiTarget ? 'Desativar Escudo' : 'Ativar Escudo')
-        .setEmoji('🛡️')
-        .setStyle(dados.antiTarget ? ButtonStyle.Danger : ButtonStyle.Success),
+        const rowVip = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`vip_renovar_rapido:${nickReal}`)
         .setLabel('Renovar (+2d Bônus)')
         .setEmoji('💎')
         .setStyle(ButtonStyle.Secondary)
     );
+
 
     return interaction.reply({
       embeds: [embedVip],
@@ -3801,7 +3821,7 @@ client.on('interactionCreate', async interaction => {
     });
   }
 
-  // ==========================================================
+    // ==========================================================
   // BOTÕES DA CARTEIRINHA VIP
   // ==========================================================
 
@@ -3822,56 +3842,7 @@ client.on('interactionCreate', async interaction => {
 
     if (!donoDoVip && !staff) {
       return interaction.reply({
-        content: '❌ Apenas o titular deste VIP pode gerenciar este painel.',
-        ephemeral: true
-      });
-    }
-
-    if (acaoVip === 'vip_reset_hwid') {
-      const agora = Date.now();
-      const ultimoReset = Number(dados.ultimoAutoResetHwid || 0);
-      const restanteCooldown = ultimoReset + VIP_HWID_SELF_RESET_COOLDOWN_MS - agora;
-
-      if (!staff && ultimoReset && restanteCooldown > 0) {
-        return interaction.reply({
-          content: `⏳ Você já usou seu auto-reset recentemente. Disponível novamente em **${formatarDuracaoMs(restanteCooldown)}**.`,
-          ephemeral: true
-        });
-      }
-
-      const hwidAnterior = dados.hwid || 'LIVRE';
-      dados.hwid = 'LIVRE';
-      dados.ultimoAutoResetHwid = agora;
-      usuariosLiberados.set(nickReal, dados);
-      audit(interaction.user.tag, 'vip_self_reset_hwid', nickReal, { hwidAnterior });
-      syncDB();
-
-      await enviarLogDiscord({
-        titulo: '🔄 Auto-Reset de HWID pelo Cliente VIP',
-        cor: 0x3498db,
-        campos: [
-          { name: '👤 Nick Roblox', value: `\`${nickReal}\``, inline: true },
-          { name: '🆔 Cliente', value: `${interaction.user}`, inline: true },
-          { name: '🔓 HWID Anterior', value: `\`${hwidAnterior}\``, inline: false }
-        ]
-      });
-
-      return interaction.reply({
-        content: `✅ Seu HWID para **${nickReal}** foi resetado para \`LIVRE\`! Entre no Roblox para vincular seu aparelho atual.`,
-        ephemeral: true
-      });
-    }
-
-    if (acaoVip === 'vip_toggle_shield') {
-      dados.antiTarget = !Boolean(dados.antiTarget);
-      usuariosLiberados.set(nickReal, dados);
-      audit(interaction.user.tag, 'vip_toggle_shield', nickReal, { antiTarget: dados.antiTarget });
-      syncDB();
-
-      return interaction.reply({
-        content: dados.antiTarget
-          ? `🛡️ **Escudo Anti-Target ATIVADO** para **${nickReal}**! Outros VIPs não poderão usar comandos remotos em você.`
-          : `⚪ **Escudo Anti-Target DESATIVADO** para **${nickReal}**.`,
+        content: '❌ Apenas o titular deste VIP pode visualizar esta opção.',
         ephemeral: true
       });
     }
@@ -3884,21 +3855,16 @@ client.on('interactionCreate', async interaction => {
 
       return interaction.reply({
         content:
-          `💎 **Renovação VIP — ${nickReal}**
-
-` +
-          `• **Tempo restante atual:** ${validadeAtual}
-` +
-          `• **Chave PIX:** \`${CHAVE_PIX}\`
-` +
-          `• **Vantagem:** Renovando antes de expirar, você ganha **+2 dias de bônus** automaticamente!
-
-` +
+          `💎 **Renovação VIP — ${nickReal}**\n\n` +
+          `• **Tempo restante atual:** ${validadeAtual}\n` +
+          `• **Chave PIX:** \`${CHAVE_PIX}\`\n` +
+          `• **Vantagem:** Renovando antes de expirar, você ganha **+2 dias de bônus** automaticamente!\n\n` +
           `Abra um ticket em **Sistema de Compras** e envie o comprovante informando seu nick \`${nickReal}\`.`,
         ephemeral: true
       });
     }
   }
+
 
   // ==========================================================
   // SLASH: /status-vip
