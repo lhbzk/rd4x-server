@@ -2845,47 +2845,59 @@ function resolverStatusCheck(player) {
     blacklist.has(idStr);
 
   if (naBlacklist) {
-    return { status: 'BLACKLIST', cor: 0x0a0a0a };
+    return { status: 'BLACKLIST', cor: 0x0a0a0a, hwid: null };
   }
 
-  const registro =
-    usuariosLiberados.get(nickLower) ||
-    usuariosLiberados.get(player.name) ||
-    usuariosLiberados.get(idStr) ||
-    null;
+  const encontradoVip = buscarUsuarioVip(player.name) || buscarUsuarioVip(idStr);
+  const registro = encontradoVip?.dados || null;
 
   const planoRaw = String(
     registro?.plano || registro?.plan || registro?.tier || ''
   ).toUpperCase();
 
   if (planoRaw === 'VIP' || registro) {
-    return { status: 'VIP', cor: 0xd4af37 };
+    return {
+      status: 'VIP',
+      cor: 0xd4af37,
+      hwid: registro?.hwid || 'LIVRE'
+    };
   }
 
-  return { status: 'FREE', cor: 0x7e2a3d };
+  return { status: 'FREE', cor: 0x7e2a3d, hwid: null };
 }
 
 async function construirEmbedCheck(nickBuscado) {
   const player = await buscarPlayerRoblox(nickBuscado);
   if (!player) return null;
 
-  const { status, cor } = resolverStatusCheck(player);
+  const { status, cor, hwid } = resolverStatusCheck(player);
   const dataEIdade = formatarDataEIdadeCheck(player.created);
   const statusBan = player.isBanned ? 'Banido' : 'Não banido';
   const urlPerfil = `https://www.roblox.com/users/${player.id}/profile`;
 
+  const fields = [
+    { name: 'Nome', value: `\`${player.name}\``, inline: true },
+    { name: 'ID', value: `\`${player.id}\``, inline: true },
+    { name: 'Display Name', value: `\`${player.displayName}\``, inline: true },
+    { name: 'Plano', value: `\`${status}\``, inline: true },
+    { name: 'Data e Idade', value: dataEIdade, inline: true },
+    { name: 'Banimento', value: statusBan, inline: true }
+  ];
+
+  if (status === 'VIP') {
+    fields.push({
+      name: '💻 HWID',
+      value: hwid && hwid !== 'LIVRE' ? `\`${hwid}\`` : '`LIVRE`',
+      inline: false
+    });
+  }
+
+  fields.push({ name: 'Perfil', value: `[Abrir perfil no Roblox](${urlPerfil})`, inline: false });
+
   const embedCheck = new EmbedBuilder()
     .setTitle('🔎 Player Encontrado — Roblox')
     .setColor(cor)
-    .addFields(
-      { name: 'Nome', value: `\`${player.name}\``, inline: true },
-      { name: 'ID', value: `\`${player.id}\``, inline: true },
-      { name: 'Display Name', value: `\`${player.displayName}\``, inline: true },
-      { name: 'Plano', value: `\`${status}\``, inline: true },
-      { name: 'Data e Idade', value: dataEIdade, inline: true },
-      { name: 'Banimento', value: statusBan, inline: true },
-      { name: 'Perfil', value: `[Abrir perfil no Roblox](${urlPerfil})`, inline: false }
-    )
+    .addFields(fields)
     .setTimestamp();
 
   if (player.avatarUrl) {
