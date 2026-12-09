@@ -2952,6 +2952,194 @@ function carregarDocumentosRD4XAI() {
 
   return documentos.join('\n\n---\n\n');
 }
+
+async function consultarRD4XAI(mensagens) {
+  if (!GROQ_API_KEY) {
+    throw new Error('GROQ_API_KEY não está configurada.');
+  }
+
+  const resposta = await fetch(
+    'https://api.groq.com/openai/v1/chat/completions',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${GROQ_API_KEY}`
+      },
+      body: JSON.stringify({
+        model: RD4X_AI_MODEL,
+        messages: mensagens,
+        temperature: 0.7,
+        max_tokens: 1000
+      })
+    }
+  );
+
+  const dados = await resposta.json().catch(() => ({}));
+
+  if (!resposta.ok) {
+    throw new Error(
+      `Groq HTTP ${resposta.status}: ${
+        dados.error?.message || 'Erro desconhecido'
+      }`
+    );
+  }
+
+  const conteudo = dados.choices?.[0]?.message?.content;
+
+  if (!conteudo || typeof conteudo !== 'string') {
+    throw new Error('A Groq retornou uma resposta vazia.');
+  }
+
+  return conteudo.trim();
+}
+
+async function processarMensagemRD4XAI(message) {
+  try {
+    if (!GROQ_API_KEY) {
+      logErro('RD4X AI', 'GROQ_API_KEY não configurada.');
+      return;
+    }
+
+    if (!message.guild || message.author.bot) return;
+
+    const canal = message.channel;
+    const ehThread = typeof canal.isThread === 'function' && canal.isThread();
+
+    // Uma publicação inicial de fórum possui o mesmo ID da thread.
+    const publicacaoInicial =
+      canal.id === ID_CANAL_SUGESTOES ||
+      (ehThread && message.id === canal.id);
+
+    // Comentários só recebem resposta quando mencionam a Nyx.
+    const mencionouNyx =
+      Boolean(client.user && message.mentions.users.has(client.user.id)) ||
+      (client.user && message.content.includes(`<@${client.user.id}>`)) ||
+      (client.user && message.content.includes(`<@!${client.user.id}>`));
+
+    if (!publicacaoInicial && !mencionouNyx) return;
+
+    const texto = message.content?.trim();
+
+    if (!texto) return;
+
+    if (texto.length > 4000) {
+      await message.reply('Sua mensagem ficou muito longa. Pode resumir um pouco?');
+      return;
+    }
+
+    // Evita várias consultas simultâneas no mesmo canal.
+    const chaveCooldown = `${canal.id}:${message.author.id}`;
+    const ultimoUso = rd4xAiCooldown.get(chaveCooldown) || 0;
+    const restante = RD4X_AI_COOLDOWN - (Date.now() - ultimoUso);
+
+    if (restante > 0) return;
+
+    rd4xAiCooldown.set(chaveCooldown, Date.now());
+
+    await canal.sendTyping().catch(() => {});
+
+    // Recupera algumas mensagens anteriores da mesma conversa.
+    let historico = [];
+
+    if (ehThread) {
+      const mensagensAntigas = await canal.messages.fetch({ limit: 10 })
+        .catch(() => null);
+
+      if (mensagensAntigas) {
+        historico = [...mensagensAntigas.values()]
+          .filter(msg => msg.id !== message.id && !msg.author.bot)
+          .reverse()
+          .map(msg => ({
+            role: 'user',
+            content: `${msg.author.username}: ${(msg.content || '').slice(0, 1500)}`
+          }));
+      }
+    }
+
+    const instrucoes = carregarDocumentosRD4XAI();
+
+    const mensagens = [
+      {
+        role: 'system',
+        content:
+          `${instrucoes}\n\n` +
+          'IMPORTANTE: classifique a mensagem atual e responda usando exatamente o JSON exigido nas regras. ' +
+          'Não escreva nada fora do JSON.'
+      },
+      ...historico,
+      {
+        role: 'user',
+        content:
+          `Autor: ${message.author.username}\n` +
+          `Tipo: ${publicacaoInicial ? 'PUBLICAÇÃO INICIAL' : 'COMENTÁRIO'}\n` +
+          `Mensagem: ${texto}`
+      }
+    ];
+
+    const conteudo = await consultarRD4XAI(mensagens);
+
+    // Remove cercas de código caso o modelo as envie.
+    const limpo = conteudo
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+
+    // Extrai o objeto JSON da resposta.
+    const inicio = limpo.indexOf('{');
+    const fim = limpo.lastIndexOf('}');
+
+    if (inicio === -1 || fim === -1 || fim <= inicio) {
+      throw new Error('A resposta da IA não contém JSON válido.');
+    }
+
+    const resultado = JSON.parse(limpo.slice(inicio, fim + 1));
+
+    const categoriasPermitidas = [
+      'SUGESTAO',
+      'PERGUNTA',
+      'CONVERSA',
+      'FORA_ESCOPO'
+    ];
+
+    const categoria = String(resultado.categoria || '').toUpperCase();
+    const resposta = String(resultado.resposta || '').trim();
+
+    if (!categoriasPermitidas.includes(categoria) || !resposta) {
+      throw new Error('A IA retornou uma categoria ou resposta inválida.');
+    }
+
+    // Só encaminha sugestões de publicações iniciais aos administradores.
+    const marcarAdministradores =
+      publicacaoInicial &&
+      categoria === 'SUGESTAO' &&
+      Boolean(ID_CARGO_ADMIN);
+
+    const conteudoFinal =
+      resposta.slice(0, marcarAdministradores ? 1750 : 1950) +
+      (marcarAdministradores
+        ? `\n\n<@&${ID_CARGO_ADMIN}>`
+        : '');
+
+    await message.reply({
+      content: conteudoFinal,
+      allowedMentions: {
+        roles: marcarAdministradores ? [ID_CARGO_ADMIN] : [],
+        repliedUser: false
+      }
+    });
+
+  } catch (error) {
+    rd4xAiCooldown.delete(`${message.channel.id}:${message.author.id}`);
+
+    logErro(
+      'RD4X AI',
+      'Falha ao processar mensagem:',
+      error
+    );
+  }
+}
+
 // ============================================================
 // MENSAGENS E COMANDOS
 // ============================================================
