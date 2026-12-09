@@ -3047,12 +3047,18 @@ async function processarMensagemRD4XAI(message) {
   if (!ID_CANAL_SUGESTOES) return;
   if (!GROQ_API_KEY) return;
 
-  if (message.channel.id !== ID_CANAL_SUGESTOES) return;
+  const canalSugestoes =
+  message.channel.id === ID_CANAL_SUGESTOES ||
+  message.channel.parentId === ID_CANAL_SUGESTOES;
+
+if (!canalSugestoes) return;
   if (message.author.bot) return;
   if (!message.guild) return;
 
   const mencionouIA = message.mentions.users.has(client.user.id);
-  const novaSugestao = !message.reference;
+  const novaSugestao =
+  message.channel.isThread?.() &&
+  message.id === message.channel.id;
 
   // Responde à publicação inicial ou quando for mencionada.
   if (!novaSugestao && !mencionouIA) return;
@@ -3304,10 +3310,15 @@ client.on('messageCreate', async message => {
   }
 
   if (message.author.bot) return;
-    if (ID_CANAL_SUGESTOES && message.channel.id === ID_CANAL_SUGESTOES) {
-    await processarMensagemRD4XAI(message);
+    if (
+  ID_CANAL_SUGESTOES &&
+  (
+    message.channel.id === ID_CANAL_SUGESTOES ||
+    message.channel.parentId === ID_CANAL_SUGESTOES
+  )
+) {
+  await processarMensagemRD4XAI(message);
     }
-
   if (message.channel.name?.startsWith('ticket-')) {
     const dados = ticketData(message.channel.id, message.author.id);
     dados.ultimoContato = Date.now();
