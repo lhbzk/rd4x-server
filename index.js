@@ -65,7 +65,7 @@ const ID_DONO = envTexto('ID_DONO');
 const ID_CARGO_ADMIN = envTexto('ID_CARGO_ADMIN');
 const ID_CARGO_CLIENTE = envTexto('ID_CARGO_CLIENTE');
 const CHAVE_PIX = envTexto('CHAVE_PIX');
-const URL_TERMOS = envTexto('URL_TERMOS', 'https://exemplo.com/termos-rd4x');
+const URL_TERMOS = envTexto('URL_TERMOS', 'https://key-system.ronaldoo-sev7n.workers.dev/terms');
 
 const ID_CANAL_LOGS = envTexto('ID_CANAL_LOGS');
 const ID_CANAL_LOGS_ARCLO = envTexto('ID_CANAL_LOGS_ARCLO');
@@ -247,6 +247,7 @@ const DEFAULT_DB = {
   incidentes: [],
   releaseWindow: [],
   productKeys: {},
+  purchaseTermsAccepted: {},
   avisos: {},
   avaliacoes: [],
   avaliacoesPendentes: {},
@@ -357,6 +358,9 @@ const blacklist = new Set(db.blacklist || []);
 const ticketsAtivos = new Map(Object.entries(db.tickets || {}));
 const cooldownTickets = new Map(Object.entries(db.cooldownTickets || {}));
 const avisosUsuarios = new Map(Object.entries(db.avisos || {}));
+const purchaseTermsAccepted = new Set(
+  Object.keys(db.purchaseTermsAccepted || {})
+);
 
 let totalExecucoesGlobais = db.totalExecucoesGlobais || 0;
 let modoManutencao = Boolean(db.manutencao);
@@ -371,6 +375,9 @@ function syncDB() {
   db.totalExecucoesGlobais = totalExecucoesGlobais;
   db.manutencao = modoManutencao;
   db.motivoManutencao = motivoManutencao;
+  db.purchaseTermsAccepted = Object.fromEntries(
+  [...purchaseTermsAccepted].map(id => [id, true])
+);
   saveDB();
 }
 
@@ -5071,6 +5078,9 @@ client.on('interactionCreate', async interaction => {
         components: []
       });
     }
+    purchaseTermsAccepted.add(String(interaction.user.id));
+syncDB();
+saveDB(true);
 
     return interaction.update({
       content: `✅ Termos aceitos! Seu ticket foi criado: ${resultado.channel}`,
@@ -5155,7 +5165,27 @@ client.on('interactionCreate', async interaction => {
       ephemeral: true
     });
   }
+if (purchaseTermsAccepted.has(String(member.id))) {
+  const resultadoAceito = await executarAberturaTicket(
+    guild,
+    member,
+    parentCategoryId || null,
+    'compras',
+    true
+  );
 
+  if (!resultadoAceito.ok) {
+    return interaction.reply({
+      content: resultadoAceito.mensagem,
+      ephemeral: true
+    });
+  }
+
+  return interaction.reply({
+    content: `✅ Ticket criado: ${resultadoAceito.channel}`,
+    ephemeral: true
+  });
+}
   const preValidacao = await validarAberturaTicket(guild, member);
   if (!preValidacao.ok) {
     return interaction.reply({
