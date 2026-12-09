@@ -5110,7 +5110,7 @@ client.on('interactionCreate', async interaction => {
   }
 
   // ==========================================================
-  // SELECT MENU: CRIAR TICKET
+  // SELECT MENU: CRIAR TICKET -> TERMOS APENAS EM "COMPRAS"
   // ==========================================================
 
   if (!interaction.isStringSelectMenu() || interaction.customId !== 'criar_ticket') {
@@ -5127,6 +5127,7 @@ client.on('interactionCreate', async interaction => {
     });
   }
 
+  // Reseta o menu do painel principal para voltar ao placeholder padrão
   const menuReset = new StringSelectMenuBuilder()
     .setCustomId('criar_ticket')
     .setPlaceholder('🎟️ Selecione o tipo de atendimento')
@@ -5160,12 +5161,33 @@ client.on('interactionCreate', async interaction => {
   const rowReset = new ActionRowBuilder().addComponents(menuReset);
   await interaction.message.edit({ components: [rowReset] }).catch(() => {});
 
+  // Se NÃO for "compras", abre o ticket direto sem tela de termos
+  if (modalidade !== 'compras') {
+    const resultadoDireto = await executarAberturaTicket(interaction, modalidade);
+
+    if (!resultadoDireto.ok) {
+      return interaction.reply({
+        content: resultadoDireto.mensagem,
+        ephemeral: true
+      });
+    }
+
+    return interaction.reply({
+      content: `✅ Ticket criado: ${resultadoDireto.channel}`,
+      ephemeral: true
+    });
+  }
+
+  // Se FOR "compras", faz pré-validação e exibe os termos
   const guild = interaction.guild;
   const member = interaction.member;
 
-  if (!atendimentoAberto()) {
+  const agora = new Date();
+  const horas = (agora.getUTCHours() - 3 + 24) % 24;
+
+  if (horas < 6 || horas >= 22) {
     return interaction.reply({
-      content: `🌙 **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`,
+      content: '🌙 **Atendimento encerrado.** Funcionamento: **06:00 às 22:00**.',
       ephemeral: true
     });
   }
@@ -5197,110 +5219,41 @@ client.on('interactionCreate', async interaction => {
     });
   }
 
-  cooldownTickets.set(member.id, Date.now());
-  const parentCategory = interaction.channel.parentId;
+  const linkTermos = process.env.URL_TERMOS || 'https://exemplo.com/termos-rd4x';
 
-  const channel = await guild.channels.create({
-    name: nomeCanal,
-    type: ChannelType.GuildText,
-    parent: parentCategory,
-    permissionOverwrites: [
-      { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
-      {
-        id: member.id,
-        allow: [
-          PermissionFlagsBits.ViewChannel,
-          PermissionFlagsBits.SendMessages,
-          PermissionFlagsBits.ReadMessageHistory
-        ]
-      },
-      {
-        id: ID_DONO,
-        allow: [
-          PermissionFlagsBits.ViewChannel,
-          PermissionFlagsBits.SendMessages,
-          PermissionFlagsBits.ReadMessageHistory
-        ]
-      },
-      {
-        id: ID_CARGO_ADMIN,
-        allow: [
-          PermissionFlagsBits.ViewChannel,
-          PermissionFlagsBits.SendMessages,
-          PermissionFlagsBits.ReadMessageHistory
-        ]
-      }
-    ]
-  });
+  const embedTermos = new EmbedBuilder()
+    .setTitle('📜 Termos de Compra — RD4X Hub')
+    .setColor(0xff0033)
+    .setDescription(
+      'Antes de abrir seu ticket no **Sistema de Compras**, leia e confirme os termos abaixo:\n\n' +
+      `🔗 **[Antes de comprar, leia os termos completos](${linkTermos})**\n\n` +
+      '• **Validade:** O plano VIP/Painel vale pelo período contratado.\n' +
+      '• **HWID:** O acesso vincula ao dispositivo no primeiro uso; trocas exigem reset pela equipe.\n' +
+      '• **Reembolso:** Após a liberação do acesso/produto, não há reembolso.\n' +
+      '• **Conduta:** Tickets abertos sem motivo ou com spam podem resultar em bloqueio.'
+    )
+    .setFooter({ text: 'Clique em "Concordo" para abrir o ticket ou "Não concordo" para voltar.' })
+    .setTimestamp();
 
-  ticketsAtivos.set(channel.id, {
-    userId: member.id,
-    username: member.user.username,
-    status: 'aberto',
-    prioridade: 'normal',
-    tipo: modalidade,
-    pagamento: modalidade === 'compras' ? 'aguardando_comprovante' : null,
-    tags: [modalidade],
-    notas: [],
-    logs: [],
-    threadId: null,
-    noticeMessageId: null,
-    ultimoContato: Date.now(),
-    avisoInatividade: false
-  });
-
-  syncDB();
-
-  const mensagensModalidade = {
-    compras:
-      `💳 **Sistema de Compras**\n\n` +
-      `Para adquirir seu Painel Admin, envie o PIX para:\n` +
-      `\`${CHAVE_PIX}\`\n\n` +
-      `Depois informe seu **nick do Roblox**, **plano/duração** e envie o **comprovante de pagamento**.`,
-
-    reports:
-      `🚨 **Sistema de Reports**\n\n` +
-      `Descreva detalhadamente sua denúncia.\n\n` +
-      `Informe o usuário envolvido, explique o ocorrido e envie provas, como imagens ou vídeos, se possível.`,
-
-    reclamacoes:
-      `⚠️ **Reclamações**\n\n` +
-      `Conte detalhadamente o motivo da sua reclamação.\n\n` +
-      `Explique o que aconteceu e envie imagens ou outras evidências, caso tenha.`,
-
-    geral:
-      `💬 **Atendimento Geral**\n\n` +
-      `Olá! Como podemos ajudar?\n\n` +
-      `Descreva sua dúvida ou solicitação para que nossa equipe possa atendê-lo.`
-  };
-
-  await channel.send({
-    content:
-      `<@${member.user.id}>\n\n` +
-      mensagensModalidade[modalidade] +
-      `\n\nAguarde o atendimento da nossa equipe. <@&${ID_CARGO_ADMIN}>`,
-    allowedMentions: {
-      users: [member.user.id],
-      roles: [ID_CARGO_ADMIN]
-    }
-  });
-
-  await registrarLogTicket(
-    guild,
-    channel.id,
-    nomeCanal,
-    `<@${member.id}>`,
-    `🟢 Ticket criado pelo cliente (Categoria: **${modalidade}**).`,
-    0xff0033
+  const rowTermos = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`ticket_termos_aceitar:${modalidade}:${member.id}`)
+      .setLabel('Concordo')
+      .setEmoji('✅')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId(`ticket_termos_recusar:${modalidade}:${member.id}`)
+      .setLabel('Não concordo')
+      .setEmoji('❌')
+      .setStyle(ButtonStyle.Danger)
   );
 
-  audit(member.user.tag, 'ticket_create', channel.id, { modalidade });
-
   return interaction.reply({
-    content: `✅ Ticket criado: ${channel}`,
+    embeds: [embedTermos],
+    components: [rowTermos],
     ephemeral: true
   });
-});
+
 
 // ============================================================
 // ENCERRAMENTO SEGURO
