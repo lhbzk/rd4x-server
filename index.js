@@ -65,6 +65,7 @@ const ID_DONO = envTexto('ID_DONO');
 const ID_CARGO_ADMIN = envTexto('ID_CARGO_ADMIN');
 const ID_CARGO_CLIENTE = envTexto('ID_CARGO_CLIENTE');
 const CHAVE_PIX = envTexto('CHAVE_PIX');
+const URL_TERMOS = envTexto('URL_TERMOS', 'https://exemplo.com/termos-rd4x');
 
 const ID_CANAL_LOGS = envTexto('ID_CANAL_LOGS');
 const ID_CANAL_LOGS_ARCLO = envTexto('ID_CANAL_LOGS_ARCLO');
@@ -75,19 +76,11 @@ const GUILD_ID = envTexto('GUILD_ID');
 const DISCORD_CLIENT_ID = envTexto('DISCORD_CLIENT_ID');
 const API_SECRET_KEY = envTexto('API_SECRET_KEY') || envTexto('WORKER_API_KEY');
 
-// ID do criador no Roblox. Se não for definido vira NaN, e NaN nunca é igual a nada
-// (o acesso de criador fica simplesmente desativado, sem brechas).
 const CREATOR_ROBLOX_ID = (() => {
   const n = Number(envTexto('CREATOR_ROBLOX_ID'));
   return Number.isInteger(n) && n > 0 ? n : NaN;
 })();
-const VIP_EARLY_RENEWAL_BONUS_MS = 2 * 24 * 60 * 60 * 1000; // +2 dias de bônus ao renovar antes de vencer
-
-// ------------------------------------------------------------
-// NOVAS CONFIGURAÇÕES (todas já aceitam variável de ambiente)
-// Por enquanto usam o valor padrão; depois é só criar a variável
-// com o mesmo nome no painel da hospedagem.
-// ------------------------------------------------------------
+const VIP_EARLY_RENEWAL_BONUS_MS = 2 * 24 * 60 * 60 * 1000;
 
 function envNumero(nome, padrao, { min = -Infinity, max = Infinity } = {}) {
   const bruto = process.env[nome];
@@ -106,38 +99,33 @@ function envBool(nome, padrao) {
   return ['1', 'true', 'sim', 'on', 'yes'].includes(String(bruto).trim().toLowerCase());
 }
 
-// Painel de status
 const ID_CANAL_STATUS = envTexto('ID_CANAL_STATUS');
 const STATUS_INTERVALO_SEG = envNumero('STATUS_INTERVALO_SEG', 60, { min: 30, max: 3600 });
 const STATUS_DEFASAGEM_SEG = envNumero('STATUS_DEFASAGEM_SEG', 180, { min: 60, max: 7200 });
 
-// Atendimento (horário usado no menu de tickets e exibido no painel)
 const ATENDIMENTO_HORA_INICIO = envNumero('ATENDIMENTO_HORA_INICIO', 6, { min: 0, max: 23 });
 const ATENDIMENTO_HORA_FIM = envNumero('ATENDIMENTO_HORA_FIM', 22, { min: 1, max: 24 });
 
-// Fechamento de ticket / transcript
 const TRANSCRIPT_MAX_MENSAGENS = envNumero('TRANSCRIPT_MAX_MENSAGENS', 2000, { min: 100, max: 10000 });
 const TRANSCRIPT_ENVIAR_DM = envBool('TRANSCRIPT_ENVIAR_DM', false);
 const TICKET_DELAY_EXCLUSAO_SEG = envNumero('TICKET_DELAY_EXCLUSAO_SEG', 5, { min: 1, max: 60 });
 const TICKET_AUTOFECHAR = envBool('TICKET_AUTOFECHAR', true);
 const TICKET_AUTOFECHAR_HORAS = envNumero('TICKET_AUTOFECHAR_HORAS', 8, { min: 1, max: 168 });
 
-// Avaliação de atendimento
 const AVALIACAO_ATIVA = envBool('AVALIACAO_ATIVA', true);
 const AVALIACAO_EXPIRA_HORAS = envNumero('AVALIACAO_EXPIRA_HORAS', 48, { min: 1, max: 720 });
 const AVALIACAO_COMENTARIO_MAX = envNumero('AVALIACAO_COMENTARIO_MAX', 500, { min: 50, max: 1000 });
 const AVALIACAO_EM_AUTOFECHAMENTO = envBool('AVALIACAO_EM_AUTOFECHAMENTO', false);
 
-// Tópicos de log dos tickets
 const LOGS_ARQUIVAR_AO_FECHAR = envBool('LOGS_ARQUIVAR_AO_FECHAR', true);
 const LOGS_TOPICO_ARQUIVAR_MIN = (() => {
   const n = envNumero('LOGS_TOPICO_ARQUIVAR_MIN', 1440);
   return [60, 1440, 4320, 10080].includes(n) ? n : 1440;
 })();
 
-// ------------------------------------------------------------
-// VALIDAÇÃO DAS VARIÁVEIS DE AMBIENTE (roda antes de tudo)
-// ------------------------------------------------------------
+// ============================================================
+// VALIDAÇÃO DAS VARIÁVEIS DE AMBIENTE
+// ============================================================
 
 (function validarVariaveisDeAmbiente() {
   const erros = [];
@@ -242,7 +230,7 @@ async function enviarLogDiscord({
 }
 
 // ============================================================
-// BANCO PADRÃO
+// BANCO PADRÃO E LOCAL
 // ============================================================
 
 const DEFAULT_DB = {
@@ -264,10 +252,6 @@ const DEFAULT_DB = {
   avaliacoesPendentes: {},
   painelStatus: { messageId: null }
 };
-
-// ============================================================
-// BANCO DE DADOS LOCAL
-// ============================================================
 
 function loadDB() {
   try {
@@ -378,10 +362,6 @@ let totalExecucoesGlobais = db.totalExecucoesGlobais || 0;
 let modoManutencao = Boolean(db.manutencao);
 let motivoManutencao = db.motivoManutencao || 'Sistema em manutenção temporária.';
 
-// ============================================================
-// SINCRONIZAÇÃO
-// ============================================================
-
 function syncDB() {
   db.usuariosLiberados = Object.fromEntries(usuariosLiberados);
   db.tickets = Object.fromEntries(ticketsAtivos);
@@ -472,7 +452,7 @@ function hashProductKey(key) {
 }
 
 // ============================================================
-// HELPERS DISCORD / TEMPO
+// HELPERS DISCORD / TEMPO / HORÁRIO
 // ============================================================
 
 async function getGuild() {
@@ -514,6 +494,25 @@ function parseTempoParaMs(tempoStr) {
   const unidade = match[2] || 'd';
   const dias = unidade === 'm' ? qtd * 30 : unidade === 'h' ? qtd / 24 : qtd;
   return dias * 86400000;
+}
+
+function horaAtualSaoPaulo() {
+  const txt = new Intl.DateTimeFormat('en-GB', {
+    hour: '2-digit',
+    hourCycle: 'h23',
+    timeZone: 'America/Sao_Paulo'
+  }).format(new Date());
+  return Number(txt);
+}
+
+function atendimentoAberto() {
+  const hora = horaAtualSaoPaulo();
+  return hora >= ATENDIMENTO_HORA_INICIO && hora < ATENDIMENTO_HORA_FIM;
+}
+
+function textoHorarioAtendimento() {
+  const p = n => String(n).padStart(2, '0');
+  return `${p(ATENDIMENTO_HORA_INICIO)}:00 às ${p(ATENDIMENTO_HORA_FIM % 24)}:00`;
 }
 
 function buscarUsuarioVip(nickConsulta) {
@@ -572,7 +571,6 @@ function construirCardVipCliente(nickReal, dados, titulo = '💎 Carteirinha VIP
     .setTimestamp();
 }
 
-
 // ============================================================
 // SEGURANÇA HWID + LOG DETALHADO
 // ============================================================
@@ -617,7 +615,6 @@ function apiKeyAuth(req, res, next) {
   next();
 }
 
-// Middleware global de log de requisições HTTP
 app.use((req, res, next) => {
   const inicio = Date.now();
   res.on('finish', () => {
@@ -770,10 +767,6 @@ app.get('/api/v2/whitelist', async (req, res) => {
   });
 });
 
-// ============================================================
-// EXECUÇÕES DO HUB
-// ============================================================
-
 app.post('/api/v2/execucoes', async (req, res) => {
   const { nick, userId, jogo, placeId, plano } = req.body || {};
 
@@ -813,10 +806,6 @@ app.post('/api/v2/execucoes', async (req, res) => {
     totalExecucoes: totalExecucoesGlobais
   });
 });
-
-// ============================================================
-// KEY DE PRODUTO — VALIDAÇÃO (WORKER / SITE)
-// ============================================================
 
 app.post('/api/v2/keys/validate', apiKeyAuth, async (req, res) => {
   try {
@@ -969,10 +958,6 @@ app.post('/api/v2/keys/validate', apiKeyAuth, async (req, res) => {
   }
 });
 
-// ============================================================
-// MENSAGEM GLOBAL — ABA EXCLUSIVA DO CRIADOR (ROBLOX ID: 4200878493)
-// ============================================================
-
 let ultimoAvisoGlobal = {
   id: '0',
   title: '📢 Aviso Admins',
@@ -990,7 +975,7 @@ app.get('/api/v2/global-message', (req, res) => {
 app.post('/api/v2/global-message', async (req, res) => {
   const { userId, id, title, message, duration } = req.body || {};
 
-  if (Number(userId) !== CREATOR_ROBLOX_ID) {
+  if (!Number.isFinite(CREATOR_ROBLOX_ID) || Number(userId) !== CREATOR_ROBLOX_ID) {
     logErro('GLOBAL_MSG', `Tentativa não autorizada de aviso global por userId=${userId}`);
     return res.status(403).json({
       success: false,
@@ -1033,10 +1018,6 @@ app.post('/api/v2/global-message', async (req, res) => {
     data: ultimoAvisoGlobal
   });
 });
-
-// ============================================================
-// COMANDOS REMOTOS VIA API (CRIADOR + WHITELIST ATIVA -> ALVOS)
-// ============================================================
 
 const ACOES_PERMITIDAS = new Set([
   'freeze',
@@ -1123,7 +1104,7 @@ function podeEnviarComando(senderUserId, senderNick) {
   const idStr = senderUserId ? String(senderUserId).trim() : '';
 
   if (
-    (idNum && idNum === CREATOR_ROBLOX_ID) ||
+    (Number.isFinite(CREATOR_ROBLOX_ID) && idNum && idNum === CREATOR_ROBLOX_ID) ||
     (idStr && idStr === String(ID_DONO))
   ) {
     return true;
@@ -1171,7 +1152,7 @@ app.post('/api/v2/commands', async (req, res) => {
   }
 
   const senderEhDono =
-    Number(senderUserId) === CREATOR_ROBLOX_ID ||
+    (Number.isFinite(CREATOR_ROBLOX_ID) && Number(senderUserId) === CREATOR_ROBLOX_ID) ||
     String(senderUserId || '') === String(ID_DONO);
 
   if (!senderEhDono) {
@@ -1255,7 +1236,6 @@ app.post('/api/v2/vip/settings', apiKeyAuth, async (req, res) => {
   });
 });
 
-
 app.get('/api/v2/sync', (req, res) => {
   const userId = req.query.userId || req.query.userid || '';
   const nick = req.query.nick || '';
@@ -1301,12 +1281,7 @@ client = new Client({
 // ============================================================
 // LOGS DE TICKET EM TÓPICO DERIVADO DO CANAL DE LOGS
 // ============================================================
-// Cada ticket ganha um tópico próprio dentro de ID_CANAL_LOGS.
-// No canal principal de logs, o bot envia apenas o link do tópico
-// (uma única mensagem por ticket). Todo o resto fica dentro do tópico.
-// ============================================================
 
-// Evita criar dois tópicos para o mesmo ticket quando dois logs chegam juntos
 const travasTopicoTicket = new Map();
 
 async function criarTopicoComLink(canalLogs, dados, idTicket, tituloGeral) {
@@ -1320,8 +1295,6 @@ async function criarTopicoComLink(canalLogs, dados, idTicket, tituloGeral) {
   let mensagemLink = null;
 
   try {
-    // A mensagem do link é a "âncora" do tópico: criando o tópico a partir dela,
-    // o Discord não posta nenhum aviso extra no canal. No fim ela vira só o link.
     mensagemLink = await canalLogs.send({
       content: `\`${String(tituloGeral || idTicket).slice(0, 100)}\``,
       allowedMentions: { parse: [] }
@@ -1383,7 +1356,6 @@ async function resolverTopicoTicket(guild, idTicket, tituloGeral) {
       null;
 
     if (!topico) {
-      // Tópico apagado manualmente: remove o link antigo e cria um novo
       if (dados.noticeMessageId) {
         const antiga = await canalLogs.messages?.fetch(dados.noticeMessageId).catch(() => null);
         if (antiga) await antiga.delete().catch(() => {});
@@ -1428,8 +1400,6 @@ async function registrarLogTicket(
   ticketsAtivos.set(idTicket, dados);
   syncDB();
 
-  // Sem tópico (canal de logs sem suporte a threads ou sem permissão):
-  // o evento fica só no banco e no console. Nada é postado no canal principal.
   if (!topico) {
     logConsole('TICKET_LOGS', `[${tituloGeral}] ${novoEvento}`);
     return;
@@ -1450,10 +1420,6 @@ async function registrarLogTicket(
   await topico.send({ embeds: [embedTopico] }).catch(() => {});
 }
 
-// ============================================================
-// DADOS DE TICKET
-// ============================================================
-
 function ticketData(channelId, userId) {
   return (
     ticketsAtivos.get(channelId) || {
@@ -1472,30 +1438,7 @@ function ticketData(channelId, userId) {
 }
 
 // ============================================================
-// HORÁRIO DE ATENDIMENTO
-// ============================================================
-
-function horaAtualSaoPaulo() {
-  const txt = new Intl.DateTimeFormat('en-GB', {
-    hour: '2-digit',
-    hourCycle: 'h23',
-    timeZone: 'America/Sao_Paulo'
-  }).format(new Date());
-  return Number(txt);
-}
-
-function atendimentoAberto() {
-  const hora = horaAtualSaoPaulo();
-  return hora >= ATENDIMENTO_HORA_INICIO && hora < ATENDIMENTO_HORA_FIM;
-}
-
-function textoHorarioAtendimento() {
-  const p = n => String(n).padStart(2, '0');
-  return `${p(ATENDIMENTO_HORA_INICIO)}:00 às ${p(ATENDIMENTO_HORA_FIM % 24)}:00`;
-}
-
-// ============================================================
-// VERIFICAÇÕES DE CONFIGURAÇÃO (rodam quando o bot inicia)
+// VERIFICAÇÕES DE CONFIGURAÇÃO
 // ============================================================
 
 async function verificarConfiguracao() {
@@ -1581,7 +1524,7 @@ async function verificarConfiguracao() {
       ];
 
       for (const item of canais) {
-        if (!item.id) continue; // opcional ausente: já avisado acima
+        if (!item.id) continue;
 
         const canal = await guild.channels.fetch(item.id).catch(() => null);
         if (!canal) {
@@ -1641,7 +1584,7 @@ async function verificarConfiguracao() {
 }
 
 // ============================================================
-// TRANSCRIPT E FECHAMENTO DE TICKET
+// TRANSCRIPT, FECHAMENTO E ABERTURA DE TICKET
 // ============================================================
 
 const ticketsFechando = new Set();
@@ -1731,11 +1674,157 @@ function montarTranscriptTexto({ canal, dados, mensagens, truncado, fechadoPor, 
   return linhas.join('\n');
 }
 
+async function validarAberturaTicket(guild, member) {
+  if (!atendimentoAberto()) {
+    return {
+      ok: false,
+      mensagem: `🌙 **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`
+    };
+  }
+
+  const ultimo = Number(cooldownTickets.get(member.id) || 0);
+  const restante = 60000 - (Date.now() - ultimo);
+
+  if (ultimo && restante > 0) {
+    return {
+      ok: false,
+      mensagem: `⏳ Aguarde **${Math.ceil(restante / 1000)} segundos** para abrir outro ticket.`
+    };
+  }
+
+  if (blacklist.has(member.user.username) || blacklist.has(member.id)) {
+    return {
+      ok: false,
+      mensagem: '❌ Você está bloqueado de abrir tickets.'
+    };
+  }
+
+  const nomeCanal = `ticket-${member.user.username}`.toLowerCase();
+  const existente = guild.channels.cache.find(c => c.name === nomeCanal);
+
+  if (existente) {
+    return {
+      ok: false,
+      mensagem: `❌ Você já possui um ticket aberto: ${existente}`
+    };
+  }
+
+  return { ok: true, nomeCanal };
+}
+
+async function executarAberturaTicket(guild, member, parentCategory, modalidade, termsAccepted = false) {
+  const validacao = await validarAberturaTicket(guild, member);
+  if (!validacao.ok) return validacao;
+
+  const { nomeCanal } = validacao;
+  cooldownTickets.set(member.id, Date.now());
+
+  const channel = await guild.channels.create({
+    name: nomeCanal,
+    type: ChannelType.GuildText,
+    parent: parentCategory || null,
+    permissionOverwrites: [
+      { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+      {
+        id: member.id,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.ReadMessageHistory
+        ]
+      },
+      {
+        id: ID_DONO,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.ReadMessageHistory
+        ]
+      },
+      {
+        id: ID_CARGO_ADMIN,
+        allow: [
+          PermissionFlagsBits.ViewChannel,
+          PermissionFlagsBits.SendMessages,
+          PermissionFlagsBits.ReadMessageHistory
+        ]
+      }
+    ]
+  });
+
+  ticketsAtivos.set(channel.id, {
+    userId: member.id,
+    username: member.user.username,
+    status: 'aberto',
+    prioridade: 'normal',
+    tipo: modalidade,
+    pagamento: modalidade === 'compras' ? 'aguardando_comprovante' : null,
+    tags: [modalidade],
+    notas: [],
+    logs: [],
+    threadId: null,
+    noticeMessageId: null,
+    ultimoContato: Date.now(),
+    avisoInatividade: false
+  });
+
+  syncDB();
+
+  const mensagensModalidade = {
+    compras:
+      `💳 **Sistema de Compras**\n\n` +
+      `Para adquirir seu Painel Admin, envie o PIX para:\n` +
+      `\`${CHAVE_PIX}\`\n\n` +
+      `Depois informe seu **nick do Roblox**, **plano/duração** e envie o **comprovante de pagamento**.`,
+
+    reports:
+      `🚨 **Sistema de Reports**\n\n` +
+      `Descreva detalhadamente sua denúncia.\n\n` +
+      `Informe o usuário envolvido, explique o ocorrido e envie provas, como imagens ou vídeos, se possível.`,
+
+    reclamacoes:
+      `⚠️ **Reclamações**\n\n` +
+      `Conte detalhadamente o motivo da sua reclamação.\n\n` +
+      `Explique o que aconteceu e envie imagens ou outras evidências, caso tenha.`,
+
+    geral:
+      `💬 **Atendimento Geral**\n\n` +
+      `Olá! Como podemos ajudar?\n\n` +
+      `Descreva sua dúvida ou solicitação para que nossa equipe possa atendê-lo.`
+  };
+
+  await channel.send({
+    content:
+      `<@${member.user.id}>\n\n` +
+      mensagensModalidade[modalidade] +
+      `\n\nAguarde o atendimento da nossa equipe. <@&${ID_CARGO_ADMIN}>`,
+    allowedMentions: {
+      users: [member.user.id],
+      roles: [ID_CARGO_ADMIN]
+    }
+  });
+
+  await registrarLogTicket(
+    guild,
+    channel.id,
+    nomeCanal,
+    `<@${member.id}>`,
+    `🟢 Ticket criado pelo cliente (Categoria: **${modalidade}**)${termsAccepted ? ' após aceitar os termos' : ''}.`,
+    0xff0033
+  );
+
+  audit(member.user.tag, 'ticket_create', channel.id, {
+    modalidade,
+    ...(termsAccepted ? { termsAccepted: true } : {})
+  });
+
+  return { ok: true, channel };
+}
+
 async function fecharTicket(
   canal,
   { fechadoPorTag = 'Desconhecido', fechadoPorId = null, motivo = '', automatico = false } = {}
 ) {
-  // ---- verificações antes de qualquer ação ----
   if (!canal || !ehCanalTicket(canal)) {
     return { ok: false, erro: 'Este canal não é um ticket.' };
   }
@@ -1765,7 +1854,6 @@ async function fecharTicket(
       )
       .catch(() => {});
 
-    // ---- transcript (se falhar, o ticket NÃO é fechado) ----
     const { mensagens, truncado } = await coletarMensagensTicket(canal);
 
     transcriptTexto = montarTranscriptTexto({
@@ -1794,7 +1882,6 @@ async function fecharTicket(
   }
 
   try {
-    // ---- envia o transcript para o tópico de logs ----
     const { topico, canalLogs } = await obterOuCriarTopicoTicket(
       guild,
       canal.id,
@@ -1820,7 +1907,6 @@ async function fecharTicket(
       logErro('TRANSCRIPT', `Transcript de ${nomeCanal} salvo só em disco (envio aos logs falhou).`);
     }
 
-    // ---- cópia opcional por DM ao cliente ----
     if (TRANSCRIPT_ENVIAR_DM && dados.userId) {
       const usuario = await client.users.fetch(dados.userId).catch(() => null);
       if (usuario) {
@@ -1833,7 +1919,6 @@ async function fecharTicket(
       }
     }
 
-    // ---- registra o fechamento ----
     dados.status = 'closed';
     dados.closedBy = fechadoPorTag;
     dados.closedAt = new Date().toISOString();
@@ -1858,12 +1943,10 @@ async function fecharTicket(
 
     syncDB();
 
-    // Arquiva o tópico de logs: continua acessível pelo link, mas sai da lista de ativos
     if (LOGS_ARQUIVAR_AO_FECHAR && topico && !topico.archived) {
       await topico.setArchived(true, `Ticket ${nomeCanal} encerrado`).catch(() => {});
     }
 
-    // ---- pedido de avaliação (por DM, pois o canal será excluído) ----
     const resultadoAvaliacao = await enviarPedidoAvaliacao(guild, canal, dados, {
       fechadoPorTag,
       automatico
@@ -2089,13 +2172,11 @@ async function tratarInteracaoAvaliacao(interaction) {
     return true;
   }
 
-  // ---- envio do modal ----
   const comentario = String(interaction.fields.getTextInputValue('comentario') || '')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
     .trim()
     .slice(0, AVALIACAO_COMENTARIO_MAX);
 
-  // Consome o token antes de qualquer await para impedir envio duplo
   delete db.avaliacoesPendentes[token];
 
   const registro = {
@@ -2144,7 +2225,7 @@ async function tratarInteracaoAvaliacao(interaction) {
 }
 
 // ============================================================
-// PAINEL DE STATUS (embed fixo que se atualiza sozinho)
+// PAINEL DE STATUS
 // ============================================================
 
 const PAINEL_STATUS_FOOTER = 'RD4X Hub • Painel de Status';
@@ -2255,7 +2336,7 @@ async function atualizarPainelStatus({ offline = false } = {}) {
         await painelStatusMsg.edit({ content: '', embeds: [embed] });
       } catch (erro) {
         if (erro?.code === 10008) {
-          painelStatusMsg = null; // mensagem apagada: será recriada abaixo
+          painelStatusMsg = null;
         } else {
           throw erro;
         }
@@ -2263,7 +2344,7 @@ async function atualizarPainelStatus({ offline = false } = {}) {
     }
 
     if (!painelStatusMsg) {
-      if (offline) return false; // no desligamento não cria mensagem nova
+      if (offline) return false;
       painelStatusMsg = await canal.send({ embeds: [embed] });
     }
 
@@ -2303,7 +2384,6 @@ async function marcarPainelOffline() {
   await atualizarPainelStatus({ offline: true });
 }
 
-
 // ============================================================
 // READY
 // ============================================================
@@ -2323,20 +2403,12 @@ client.once('ready', async () => {
     ]
   });
 
-  // ========================================================
-  // VERIFICAÇÕES DE CONFIGURAÇÃO + PAINEL DE STATUS
-  // ========================================================
-
   await verificarConfiguracao().catch(err =>
     logErro('CONFIG', 'Erro ao verificar configuração:', err)
   );
   await iniciarPainelStatus().catch(err =>
     logErro('PAINEL_STATUS', 'Erro ao iniciar painel de status:', err)
   );
-
-  // ========================================================
-  // SLASH COMMANDS
-  // ========================================================
 
   try {
     if (DISCORD_CLIENT_ID && GUILD_ID) {
@@ -2400,10 +2472,6 @@ client.once('ready', async () => {
     client.user.setActivity(lista[i].name, { type: lista[i].type });
     i = (i + 1) % lista.length;
   }, 15000);
-
-  // ========================================================
-  // VERIFICAÇÃO AUTOMÁTICA DE EXPIRAÇÃO VIP
-  // ========================================================
 
   setInterval(async () => {
     const agora = Date.now();
@@ -2488,10 +2556,6 @@ client.once('ready', async () => {
     if (alterou) syncDB();
   }, 60000);
 
-  // ========================================================
-  // INATIVIDADE DE TICKETS
-  // ========================================================
-
   setInterval(async () => {
     const agora = Date.now();
     let alterou = false;
@@ -2531,9 +2595,6 @@ client.once('ready', async () => {
       }
     }
 
-    // --------------------------------------------------------
-    // FECHAMENTO AUTOMÁTICO APÓS O AVISO DE INATIVIDADE
-    // --------------------------------------------------------
     if (TICKET_AUTOFECHAR) {
       for (const [idCanal, dados] of [...ticketsAtivos.entries()]) {
         if (
@@ -2546,7 +2607,6 @@ client.once('ready', async () => {
           continue;
         }
 
-        // Comprovante recebido = a equipe precisa atender; nunca fecha sozinho.
         if (dados.pagamento === 'comprovante_recebido') continue;
 
         if (agora - Number(dados.avisoInatividadeEm) < TICKET_AUTOFECHAR_HORAS * 3600000) continue;
@@ -2578,13 +2638,12 @@ client.once('ready', async () => {
   }, 300000);
 });
 
-// Atualiza o painel imediatamente quando a conexão com o Discord cai/volta
 client.on('shardDisconnect', () => atualizarPainelStatus().catch(() => {}));
 client.on('shardReconnecting', () => atualizarPainelStatus().catch(() => {}));
 client.on('shardResume', () => atualizarPainelStatus().catch(() => {}));
 
 // ============================================================
-// EVENTOS EXTRAS DE AUDITORIA DO SERVIDOR (LOGS COMPLETOS)
+// EVENTOS EXTRAS DE AUDITORIA DO SERVIDOR
 // ============================================================
 
 client.on('guildMemberAdd', async member => {
@@ -2621,7 +2680,6 @@ client.on('messageDelete', async message => {
   if (!message.guild || message.author?.bot) return;
   if (!message.content && message.attachments.size === 0) return;
 
-  // Mensagens de canais de ticket vão para o tópico do ticket, não para o canal principal
   if (ehCanalTicket(message.channel) && !ticketsFechando.has(message.channel.id)) {
     await registrarLogTicket(
       message.guild,
@@ -2842,11 +2900,7 @@ async function construirEmbedCheck(nickBuscado) {
 // ============================================================
 
 client.on('messageCreate', async message => {
-  // ========================================================
-  // INTEGRAÇÃO DE TICKETS — ARCLO
-  // ========================================================
-
-  if (message.author.bot && message.channel.id === ID_CANAL_LOGS_ARCLO) {
+  if (message.author.bot && ID_CANAL_LOGS_ARCLO && message.channel.id === ID_CANAL_LOGS_ARCLO) {
     try {
       const conteudo = [
         message.content || '',
@@ -2905,12 +2959,9 @@ client.on('messageCreate', async message => {
 
       logConsole('ARCLO', `Solicitação recebida de ${member.user.tag}`);
 
-      const agora = new Date();
-      const horas = (agora.getUTCHours() - 3 + 24) % 24;
-
-      if (horas < 6 || horas >= 22) {
+      if (!atendimentoAberto()) {
         await member
-          .send('🌙 **Atendimento encerrado.** Funcionamento: **06:00 às 22:00**.')
+          .send(`🌙 **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`)
           .catch(() => {});
         return;
       }
@@ -3023,15 +3074,7 @@ client.on('messageCreate', async message => {
     return;
   }
 
-  // ========================================================
-  // BLOQUEIO DE OUTROS BOTS
-  // ========================================================
-
   if (message.author.bot) return;
-
-  // ========================================================
-  // MONITORAMENTO DE MENSAGENS EM TICKETS
-  // ========================================================
 
   if (message.channel.name?.startsWith('ticket-')) {
     const dados = ticketData(message.channel.id, message.author.id);
@@ -3063,10 +3106,6 @@ client.on('messageCreate', async message => {
   const comando = (args[0] || '').toLowerCase();
   const admin = isAdmin(message.member, message.author.id);
 
-  // ========================================================
-  // GERAR KEY (BOTÃO NO CANAL)
-  // ========================================================
-
   if (comando === '!gerar') {
     if (ID_CANAL_GERAR && message.channel.id !== ID_CANAL_GERAR) {
       return;
@@ -3087,10 +3126,6 @@ client.on('messageCreate', async message => {
       components: [rowGerarKey]
     });
   }
-
-  // ========================================================
-  // CHECK PLAYER ROBLOX
-  // ========================================================
 
   if (comando === '!check') {
     if (!admin) {
@@ -3117,10 +3152,6 @@ client.on('messageCreate', async message => {
     });
   }
 
-  // ========================================================
-  // ADMIN HELP
-  // ========================================================
-
   if (comando === '!admin_help' || comando === '!adminhelp') {
     if (!admin) {
       return message.reply('❌ Apenas administradores do RD4X podem usar este comando!');
@@ -3136,7 +3167,7 @@ client.on('messageCreate', async message => {
             '`!painel` • `!fechar` • `!suporte` • `!assumir` • `!soltar` • `!tickets` • `!addmembro` • `!remmembro` • `!renomear` • `!notas`'
         },
         {
-          name: '🔑 Clientes & VIP',
+          name: '💎 Clientes & VIP',
           value:
             '`!liberar` • `!renovar` • `!transferir` • `!retirarpainel` • `!status` • `!tempo` • `!info` • `!clientes` • `!expirando` • `!check`'
         },
@@ -3162,10 +3193,6 @@ client.on('messageCreate', async message => {
 
     return message.reply({ embeds: [embed] });
   }
-
-  // ========================================================
-  // FINANCEIRO (DONO) — MODERNIZADO COM RESUMO DE VENDAS
-  // ========================================================
 
   if (comando === '!financeiro' || comando === '!vendas') {
     if (!isOwner(message.author.id)) {
@@ -3204,10 +3231,6 @@ client.on('messageCreate', async message => {
     });
   }
 
-  // ========================================================
-  // MODO MANUTENÇÃO (DONO)
-  // ========================================================
-
   if (comando === '!manutencao') {
     if (!isOwner(message.author.id)) {
       return message.reply('❌ Este comando é exclusivo do Dono.');
@@ -3244,10 +3267,6 @@ client.on('messageCreate', async message => {
         : '✅ Modo manutenção **DESATIVADO**. Todos os clientes podem acessar novamente.'
     );
   }
-
-  // ========================================================
-  // BACKUP DO BANCO (DONO)
-  // ========================================================
 
   if (comando === '!backup') {
     if (!isOwner(message.author.id)) {
@@ -3290,10 +3309,6 @@ client.on('messageCreate', async message => {
     }
   }
 
-  // ========================================================
-  // LOGS DE AUDITORIA (!logs) — MODERNIZADO COM FILTRO OPCIONAL
-  // ========================================================
-
   if (comando === '!logs') {
     if (!admin) {
       return message.reply('❌ Sem permissão!');
@@ -3335,10 +3350,6 @@ client.on('messageCreate', async message => {
 
     return message.reply({ embeds: [embed] });
   }
-
-  // ========================================================
-  // INFO COMPLETA DO CLIENTE (!info) — MODERNIZADO
-  // ========================================================
 
   if (comando === '!info') {
     if (!admin) {
@@ -3387,10 +3398,6 @@ client.on('messageCreate', async message => {
     return message.reply({ embeds: [embed] });
   }
 
-  // ========================================================
-  // LISTAR CLIENTES VIP (!clientes) — MODERNIZADO COM PÁGINAS
-  // ========================================================
-
   if (comando === '!clientes') {
     if (!admin) {
       return message.reply('❌ Sem permissão!');
@@ -3427,10 +3434,6 @@ client.on('messageCreate', async message => {
     return message.reply({ embeds: [embed] });
   }
 
-  // ========================================================
-  // CLIENTES EXPIRANDO EM ATÉ 48H (!expirando) — NOVO
-  // ========================================================
-
   if (comando === '!expirando') {
     if (!admin) {
       return message.reply('❌ Sem permissão!');
@@ -3466,10 +3469,6 @@ client.on('messageCreate', async message => {
       ]
     });
   }
-
-  // ========================================================
-  // RENOVAR VIP (!renovar) — MODERNIZADO
-  // ========================================================
 
   if (comando === '!renovar') {
     if (!admin) {
@@ -3555,10 +3554,6 @@ client.on('messageCreate', async message => {
     );
   }
 
-  // ========================================================
-  // TRANSFERIR VIP ENTRE NICKS (!transferir) — NOVO
-  // ========================================================
-
   if (comando === '!transferir') {
     if (!admin) {
       return message.reply('❌ Sem permissão!');
@@ -3606,10 +3601,6 @@ client.on('messageCreate', async message => {
     );
   }
 
-  // ========================================================
-  // RESET HWID
-  // ========================================================
-
   if (comando === '!resetarhwid') {
     if (!admin) {
       return message.reply('❌ Sem permissão!');
@@ -3648,10 +3639,6 @@ client.on('messageCreate', async message => {
       `🔄 HWID de **${nickReal}** resetado. O próximo aparelho válido será vinculado.`
     );
   }
-
-  // ========================================================
-  // ESCUDO ANTI-TARGET (EXCLUSIVO ADMIN)
-  // ========================================================
 
   if (comando === '!escudo') {
     if (!admin) {
@@ -3692,10 +3679,6 @@ client.on('messageCreate', async message => {
         : `⚪ **Escudo Anti-Target DESATIVADO** para **${nickReal}** por **${message.author.tag}**.`
     );
   }
-
-  // ========================================================
-  // BLACKLIST / UNBLACKLIST / VERBLACKLIST
-  // ========================================================
 
   if (comando === '!blacklist') {
     if (!admin) {
@@ -3774,10 +3757,6 @@ client.on('messageCreate', async message => {
     });
   }
 
-  // ========================================================
-  // SISTEMA DE AVISOS / WARNS (!avisar, !avisos) — NOVO
-  // ========================================================
-
   if (comando === '!avisar') {
     if (!admin) return message.reply('❌ Sem permissão!');
 
@@ -3852,10 +3831,6 @@ client.on('messageCreate', async message => {
       ]
     });
   }
-
-  // ========================================================
-  // LIBERAR ACESSO VIP
-  // ========================================================
 
   if (comando === '!liberar') {
     if (!admin) {
@@ -3966,14 +3941,13 @@ client.on('messageCreate', async message => {
             new EmbedBuilder()
               .setTitle('💎 Bem-vindo ao RD4X VIP!')
               .setColor(0xd4af37)
-                            .setDescription(
+              .setDescription(
                 `Seu acesso VIP foi ativado com sucesso!\n\n` +
                 `• **Nick Roblox:** \`${nick}\`\n` +
                 `• **Duração:** \`${tempo}\`\n` +
                 `• **Benefícios:** Prioridade VIP nos comandos e Bônus de +2d na renovação antecipada.\n\n` +
                 `Use \`!meuvip\` ou \`/meu-vip\` a qualquer momento para consultar sua carteirinha.`
               )
-
               .setTimestamp()
           ]
         })
@@ -3986,10 +3960,6 @@ client.on('messageCreate', async message => {
       }`
     );
   }
-
-  // ========================================================
-  // REVOGAR PAINEL
-  // ========================================================
 
   if (comando === '!retirarpainel') {
     if (!admin) {
@@ -4032,10 +4002,6 @@ client.on('messageCreate', async message => {
     return message.reply(`🔒 Painel de **${nickReal}** revogado.`);
   }
 
-  // ========================================================
-  // STATUS E TEMPO
-  // ========================================================
-
   if (comando === '!status') {
     const nick = args[1];
     if (!nick) {
@@ -4075,10 +4041,6 @@ client.on('messageCreate', async message => {
       `⏳ Restam aproximadamente **${formatarDuracaoMs(restante)}** para **${nickReal}**.`
     );
   }
-
-  // ========================================================
-  // COMANDOS DE TICKET (SUPORTE, ASSUMIR, SOLTAR, PRIORIDADE, TAG, NOTA, NOTAS, RESUMO)
-  // ========================================================
 
   if (comando === '!suporte') {
     return message.reply({
@@ -4301,10 +4263,6 @@ client.on('messageCreate', async message => {
     });
   }
 
-  // ========================================================
-  // GESTÃO DE TICKETS (!tickets, !addmembro, !remmembro, !renomear)
-  // ========================================================
-
   if (comando === '!tickets') {
     if (!admin) return message.reply('❌ Sem permissão!');
 
@@ -4415,10 +4373,6 @@ client.on('messageCreate', async message => {
 
     return message.reply(`✏️ Canal renomeado para **#${nomeFinal}**.`);
   }
-
-  // ========================================================
-  // COMUNICAÇÃO, SORTEIO, ENQUETE E MODERAÇÃO
-  // ========================================================
 
   if (comando === '!anuncio') {
     if (!admin) return message.reply('❌ Sem permissão!');
@@ -4562,10 +4516,6 @@ client.on('messageCreate', async message => {
     return;
   }
 
-  // ========================================================
-  // PAINEL DE TICKETS
-  // ========================================================
-
   if (comando === '!painel') {
     const embed = new EmbedBuilder()
       .setColor(0xff0000)
@@ -4616,14 +4566,6 @@ client.on('messageCreate', async message => {
     });
   }
 
-  // ========================================================
-  // AJUDA
-  // ========================================================
-
-  // ========================================================
-  // AUTOSERVIÇO VIP (!meuvip e !vincular)
-  // ========================================================
-
   if (comando === '!vincular') {
     const nick = args[1];
     if (!nick) {
@@ -4663,7 +4605,7 @@ client.on('messageCreate', async message => {
     const { chave: nickReal, dados } = vinculados[0];
     const embedVip = construirCardVipCliente(nickReal, dados);
 
-        const rowVip = new ActionRowBuilder().addComponents(
+    const rowVip = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`vip_renovar_rapido:${nickReal}`)
         .setLabel('Renovar (+2d Bônus)')
@@ -4671,16 +4613,11 @@ client.on('messageCreate', async message => {
         .setStyle(ButtonStyle.Secondary)
     );
 
-
     return message.reply({
       embeds: [embedVip],
       components: [rowVip]
     });
   }
-
-  // ========================================================
-  // AJUDA
-  // ========================================================
 
   if (comando === '!ajuda' || comando === '!help') {
     return message.reply({
@@ -4710,10 +4647,6 @@ client.on('messageCreate', async message => {
       ]
     });
   }
-
-  // ========================================================
-  // FECHAR TICKET
-  // ========================================================
 
   if (comando === '!fechar') {
     if (!message.channel.name.startsWith('ticket-')) {
@@ -4745,20 +4678,12 @@ client.on('messageCreate', async message => {
 // ============================================================
 
 client.on('interactionCreate', async interaction => {
-  // ==========================================================
-  // AVALIAÇÃO DE ATENDIMENTO (BOTÕES E MODAL, VIA DM)
-  // ==========================================================
-
   try {
     if (await tratarInteracaoAvaliacao(interaction)) return;
   } catch (erro) {
     logErro('AVALIACAO', 'Erro ao tratar interação de avaliação:', erro);
     return;
   }
-
-  // ==========================================================
-  // SLASH: /botinfo
-  // ==========================================================
 
   if (interaction.isChatInputCommand() && interaction.commandName === 'botinfo') {
     const uptimeSeg = Math.floor(process.uptime());
@@ -4788,10 +4713,6 @@ client.on('interactionCreate', async interaction => {
     });
   }
 
-  // ==========================================================
-  // SLASH: /meu-vip
-  // ==========================================================
-
   if (interaction.isChatInputCommand() && interaction.commandName === 'meu-vip') {
     const vinculados = buscarUsuarioVipPorDiscord(interaction.user.id);
     if (vinculados.length === 0) {
@@ -4805,7 +4726,7 @@ client.on('interactionCreate', async interaction => {
 
     const { chave: nickReal, dados } = vinculados[0];
     const embedVip = construirCardVipCliente(nickReal, dados);
-        const rowVip = new ActionRowBuilder().addComponents(
+    const rowVip = new ActionRowBuilder().addComponents(
       new ButtonBuilder()
         .setCustomId(`vip_renovar_rapido:${nickReal}`)
         .setLabel('Renovar (+2d Bônus)')
@@ -4813,17 +4734,12 @@ client.on('interactionCreate', async interaction => {
         .setStyle(ButtonStyle.Secondary)
     );
 
-
     return interaction.reply({
       embeds: [embedVip],
       components: [rowVip],
       ephemeral: true
     });
   }
-
-    // ==========================================================
-  // BOTÕES DA CARTEIRINHA VIP
-  // ==========================================================
 
   if (interaction.isButton() && interaction.customId.startsWith('vip_')) {
     const [acaoVip, nickAlvo] = interaction.customId.split(':');
@@ -4865,11 +4781,6 @@ client.on('interactionCreate', async interaction => {
     }
   }
 
-
-  // ==========================================================
-  // SLASH: /status-vip
-  // ==========================================================
-
   if (interaction.isChatInputCommand() && interaction.commandName === 'status-vip') {
     const nick = interaction.options.getString('nick', true).trim();
     const achado = buscarUsuarioVip(nick);
@@ -4894,10 +4805,6 @@ client.on('interactionCreate', async interaction => {
     });
   }
 
-  // ==========================================================
-  // SLASH: /check-player
-  // ==========================================================
-
   if (interaction.isChatInputCommand() && interaction.commandName === 'check-player') {
     if (!isAdmin(interaction.member, interaction.user.id)) {
       return interaction.reply({
@@ -4916,10 +4823,6 @@ client.on('interactionCreate', async interaction => {
 
     return interaction.editReply({ embeds: [embedCheck] });
   }
-
-  // ==========================================================
-  // SLASH: /convite
-  // ==========================================================
 
   if (interaction.isChatInputCommand() && interaction.commandName === 'convite') {
     try {
@@ -4999,10 +4902,6 @@ client.on('interactionCreate', async interaction => {
       });
     }
   }
-
-  // ==========================================================
-  // BOTÃO: GERAR PRODUCT KEY
-  // ==========================================================
 
   if (interaction.isButton() && interaction.customId === 'rd4x_gerar_senha') {
     try {
@@ -5110,6 +5009,65 @@ client.on('interactionCreate', async interaction => {
   }
 
   // ==========================================================
+  // BOTÕES DOS TERMOS DE COMPRA
+  // ==========================================================
+
+  if (
+    interaction.isButton() &&
+    (interaction.customId.startsWith('ticket_termos_aceitar:') ||
+      interaction.customId.startsWith('ticket_termos_recusar:'))
+  ) {
+    const [acaoTermos, modalidade, donoCliqueId, parentCategoryId] = interaction.customId.split(':');
+
+    if (donoCliqueId && String(interaction.user.id) !== String(donoCliqueId)) {
+      return interaction.reply({
+        content: '❌ Apenas quem iniciou a abertura deste ticket pode confirmar os termos.',
+        ephemeral: true
+      });
+    }
+
+    if (acaoTermos === 'ticket_termos_recusar') {
+      audit(interaction.user.tag, 'ticket_terms_declined', modalidade || 'compras');
+
+      return interaction.update({
+        content: '↩️ Abertura cancelada. Você voltou para a tela normal do painel.',
+        embeds: [],
+        components: []
+      });
+    }
+
+    if (modalidade !== 'compras' || !interaction.guild || !interaction.member) {
+      return interaction.update({
+        content: '❌ Não foi possível concluir a abertura. Selecione novamente no painel.',
+        embeds: [],
+        components: []
+      });
+    }
+
+    const resultado = await executarAberturaTicket(
+      interaction.guild,
+      interaction.member,
+      parentCategoryId || null,
+      'compras',
+      true
+    );
+
+    if (!resultado.ok) {
+      return interaction.update({
+        content: resultado.mensagem,
+        embeds: [],
+        components: []
+      });
+    }
+
+    return interaction.update({
+      content: `✅ Termos aceitos! Seu ticket foi criado: ${resultado.channel}`,
+      embeds: [],
+      components: []
+    });
+  }
+
+  // ==========================================================
   // SELECT MENU: CRIAR TICKET -> TERMOS APENAS EM "COMPRAS"
   // ==========================================================
 
@@ -5127,7 +5085,6 @@ client.on('interactionCreate', async interaction => {
     });
   }
 
-  // Reseta o menu do painel principal para voltar ao placeholder padrão
   const menuReset = new StringSelectMenuBuilder()
     .setCustomId('criar_ticket')
     .setPlaceholder('🎟️ Selecione o tipo de atendimento')
@@ -5161,9 +5118,18 @@ client.on('interactionCreate', async interaction => {
   const rowReset = new ActionRowBuilder().addComponents(menuReset);
   await interaction.message.edit({ components: [rowReset] }).catch(() => {});
 
-  // Se NÃO for "compras", abre o ticket direto sem tela de termos
+  const guild = interaction.guild;
+  const member = interaction.member;
+  const parentCategoryId = interaction.channel?.parentId || '';
+
   if (modalidade !== 'compras') {
-    const resultadoDireto = await executarAberturaTicket(interaction, modalidade);
+    const resultadoDireto = await executarAberturaTicket(
+      guild,
+      member,
+      parentCategoryId || null,
+      modalidade,
+      false
+    );
 
     if (!resultadoDireto.ok) {
       return interaction.reply({
@@ -5178,55 +5144,20 @@ client.on('interactionCreate', async interaction => {
     });
   }
 
-  // Se FOR "compras", faz pré-validação e exibe os termos
-  const guild = interaction.guild;
-  const member = interaction.member;
-
-  const agora = new Date();
-  const horas = (agora.getUTCHours() - 3 + 24) % 24;
-
-  if (horas < 6 || horas >= 22) {
+  const preValidacao = await validarAberturaTicket(guild, member);
+  if (!preValidacao.ok) {
     return interaction.reply({
-      content: '🌙 **Atendimento encerrado.** Funcionamento: **06:00 às 22:00**.',
+      content: preValidacao.mensagem,
       ephemeral: true
     });
   }
-
-  const ultimo = Number(cooldownTickets.get(member.id) || 0);
-  const restante = 60000 - (Date.now() - ultimo);
-
-  if (ultimo && restante > 0) {
-    return interaction.reply({
-      content: `⏳ Aguarde **${Math.ceil(restante / 1000)} segundos** para abrir outro ticket.`,
-      ephemeral: true
-    });
-  }
-
-  if (blacklist.has(member.user.username) || blacklist.has(member.id)) {
-    return interaction.reply({
-      content: '❌ Você está bloqueado de abrir tickets.',
-      ephemeral: true
-    });
-  }
-
-  const nomeCanal = `ticket-${member.user.username}`.toLowerCase();
-  const existente = guild.channels.cache.find(c => c.name === nomeCanal);
-
-  if (existente) {
-    return interaction.reply({
-      content: `❌ Você já possui um ticket aberto: ${existente}`,
-      ephemeral: true
-    });
-  }
-
-  const linkTermos = process.env.URL_TERMOS || 'https://exemplo.com/termos-rd4x';
 
   const embedTermos = new EmbedBuilder()
     .setTitle('📜 Termos de Compra — RD4X Hub')
     .setColor(0xff0033)
     .setDescription(
       'Antes de abrir seu ticket no **Sistema de Compras**, leia e confirme os termos abaixo:\n\n' +
-      `🔗 **[Antes de comprar, leia os termos completos](${linkTermos})**\n\n` +
+      `🔗 **[Antes de comprar, leia os termos completos](${URL_TERMOS})**\n\n` +
       '• **Validade:** O plano VIP/Painel vale pelo período contratado.\n' +
       '• **HWID:** O acesso vincula ao dispositivo no primeiro uso; trocas exigem reset pela equipe.\n' +
       '• **Reembolso:** Após a liberação do acesso/produto, não há reembolso.\n' +
@@ -5237,12 +5168,12 @@ client.on('interactionCreate', async interaction => {
 
   const rowTermos = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
-      .setCustomId(`ticket_termos_aceitar:${modalidade}:${member.id}`)
+      .setCustomId(`ticket_termos_aceitar:${modalidade}:${member.id}:${parentCategoryId}`)
       .setLabel('Concordo')
       .setEmoji('✅')
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
-      .setCustomId(`ticket_termos_recusar:${modalidade}:${member.id}`)
+      .setCustomId(`ticket_termos_recusar:${modalidade}:${member.id}:${parentCategoryId}`)
       .setLabel('Não concordo')
       .setEmoji('❌')
       .setStyle(ButtonStyle.Danger)
@@ -5253,7 +5184,7 @@ client.on('interactionCreate', async interaction => {
     components: [rowTermos],
     ephemeral: true
   });
-
+});
 
 // ============================================================
 // ENCERRAMENTO SEGURO
@@ -5271,7 +5202,6 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
       syncDB();
       saveDB(true);
 
-      // Marca o painel como offline (espera no máximo 4s)
       await Promise.race([
         marcarPainelOffline().catch(() => {}),
         new Promise(resolve => setTimeout(resolve, 4000))
