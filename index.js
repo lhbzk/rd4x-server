@@ -33,11 +33,20 @@ const port =
   process.env.PORT ||
   3000;
 
+app.set('trust proxy', 1);
+
 app.use(
   express.json({
-    limit: '1mb'
+    limit: '256kb'
   })
 );
+
+function limparTextoApi(valor, max = 200) {
+  return String(valor ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .trim()
+    .slice(0, max);
+}
 
 // ============================================================
 // ARQUIVOS / BANCO
@@ -371,19 +380,28 @@ let totalExecucoesGlobais = db.totalExecucoesGlobais || 0;
 let modoManutencao = Boolean(db.manutencao);
 let motivoManutencao = db.motivoManutencao || 'Sistema em manutenção temporária.';
 
-function syncDB() {
+function registrarVenda(registro) {
+  registrarVenda(registro);
+  if (historicoVendas.length > 5000) {
+    historicoVendas.splice(0, historicoVendas.length - 5000);
+  }
+  db.historicoVendas = historicoVendas;
+}
+
+function syncDB(immediate = false) {
   db.usuariosLiberados = Object.fromEntries(usuariosLiberados);
   db.tickets = Object.fromEntries(ticketsAtivos);
   db.cooldownTickets = Object.fromEntries(cooldownTickets);
   db.avisos = Object.fromEntries(avisosUsuarios);
   db.blacklist = [...blacklist];
+  db.historicoVendas = historicoVendas;
   db.totalExecucoesGlobais = totalExecucoesGlobais;
   db.manutencao = modoManutencao;
   db.motivoManutencao = motivoManutencao;
   db.purchaseTermsAccepted = Object.fromEntries(
-  [...purchaseTermsAccepted].map(id => [id, true])
-);
-  saveDB();
+    [...purchaseTermsAccepted].map(id => [id, true])
+  );
+  saveDB(immediate);
 }
 
 // ============================================================
@@ -768,16 +786,18 @@ app.get('/api/v2/whitelist', async (req, res) => {
   });
 });
 
-app.post('/api/v2/execucoes', async (req, res) => {
+app.post('/api/v2/execucoes', apiKeyAuth, async (req, res) => {
   const { nick, userId, jogo, placeId, plano } = req.body || {};
+  const nickLimpo = limparTextoApi(nick, 60);
+  const jogoLimpo = limparTextoApi(jogo, 80);
 
   totalExecucoesGlobais++;
-  if (nick) {
-    const vipExec = buscarUsuarioVip(nick);
+  if (nickLimpo) {
+    const vipExec = buscarUsuarioVip(nickLimpo);
     if (vipExec && vipExec.dados && typeof vipExec.dados === 'object') {
       vipExec.dados.execucoesVip = Number(vipExec.dados.execucoesVip || 0) + 1;
       vipExec.dados.ultimaExecucaoAt = new Date().toISOString();
-      vipExec.dados.ultimoJogo = jogo || 'Geral';
+      vipExec.dados.ultimoJogo = jogoLimpo || 'Geral';
       usuariosLiberados.set(vipExec.chave, vipExec.dados);
     }
   }
@@ -785,18 +805,18 @@ app.post('/api/v2/execucoes', async (req, res) => {
 
   logConsole(
     'EXECUCAO',
-    `Jogador: ${nick || 'Desconhecido'} | Jogo: ${jogo || 'Geral'} | Total: ${totalExecucoesGlobais}`
+    `Jogador: ${nickLimpo || 'Desconhecido'} | Jogo: ${jogoLimpo || 'Geral'} | Total: ${totalExecucoesGlobais}`
   );
 
   await enviarLogDiscord({
     titulo: '🎮 RD4X Hub — Executado no Roblox',
     cor: 0x00ff88,
     campos: [
-      { name: '👤 Jogador', value: `\`${nick || 'Desconhecido'}\``, inline: true },
-      { name: '🆔 UserID', value: `\`${userId || 'N/A'}\``, inline: true },
-      { name: '💎 Plano', value: `\`${plano || 'Auto'}\``, inline: true },
-      { name: '🕹️ Jogo', value: `\`${jogo || 'Blox Fruits / Geral'}\``, inline: true },
-      { name: '📍 PlaceID', value: `\`${placeId || 'N/A'}\``, inline: true },
+      { name: '👤 Jogador', value: `\`${nickLimpo || 'Desconhecido'}\``, inline: true },
+      { name: '🆔 UserID', value: `\`${limparTextoApi(userId, 32) || 'N/A'}\``, inline: true },
+      { name: '💎 Plano', value: `\`${limparTextoApi(plano, 24) || 'Auto'}\``, inline: true },
+      { name: '🕹️ Jogo', value: `\`${jogoLimpo || 'Blox Fruits / Geral'}\``, inline: true },
+      { name: '📍 PlaceID', value: `\`${limparTextoApi(placeId, 32) || 'N/A'}\``, inline: true },
       { name: '📊 Execução #', value: `\`${totalExecucoesGlobais}\``, inline: true }
     ]
   });
@@ -973,7 +993,7 @@ app.get('/api/v2/global-message', (req, res) => {
   });
 });
 
-app.post('/api/v2/global-message', async (req, res) => {
+app.post('/api/v2/global-message', apiKeyAuth, async (req, res) => {
   const { userId, id, title, message, duration } = req.body || {};
 
   if (!Number.isFinite(CREATOR_ROBLOX_ID) || Number(userId) !== CREATOR_ROBLOX_ID) {
@@ -984,7 +1004,7 @@ app.post('/api/v2/global-message', async (req, res) => {
     });
   }
 
-  const textoLimpo = String(message || '').trim();
+  const textoLimpo = limparTextoApi(message, 500);
   if (!textoLimpo) {
     return res.status(400).json({
       success: false,
@@ -992,11 +1012,13 @@ app.post('/api/v2/global-message', async (req, res) => {
     });
   }
 
+  const duracaoSeg = Math.min(Math.max(Number(duration) || 6, 1), 60);
+
   ultimoAvisoGlobal = {
-    id: String(id || Date.now()),
-    title: String(title || '📢 Aviso Admins').trim() || '📢 Aviso Admins',
+    id: limparTextoApi(id || Date.now(), 64),
+    title: limparTextoApi(title || '📢 Aviso Admins', 80) || '📢 Aviso Admins',
     message: textoLimpo,
-    duration: Number(duration) || 6
+    duration: duracaoSeg
   };
 
   audit(`ROBLOX:${userId}`, 'global_message', 'ALL_PLAYERS', {
@@ -1117,7 +1139,7 @@ function podeEnviarComando(senderUserId, senderNick) {
   );
 }
 
-app.post('/api/v2/commands', async (req, res) => {
+app.post('/api/v2/commands', apiKeyAuth, async (req, res) => {
   const {
     senderUserId,
     senderNick,
@@ -2389,6 +2411,8 @@ async function marcarPainelOffline() {
 // READY
 // ============================================================
 
+let loopsBackgroundIniciados = false;
+
 client.once('ready', async () => {
   logConsole('DISCORD', `Bot online como ${client.user.tag}!`);
   logConsole('DISCORD', `Servidores conectados: ${client.guilds.cache.size}`);
@@ -2461,8 +2485,10 @@ client.once('ready', async () => {
     logErro('SLASH', 'Erro ao registrar slash commands:', error);
   }
 
-  let i = 0;
-  setInterval(() => {
+  if (!loopsBackgroundIniciados) {
+    loopsBackgroundIniciados = true;
+    let i = 0;
+    setInterval(() => {
     const lista = [
       { name: modoManutencao ? '🔧 Em Manutenção' : 'RD4X Hub | Tickets 🎫', type: 0 },
       { name: `${usuariosLiberados.size} Clientes VIP 💎`, type: 3 },
@@ -2637,6 +2663,7 @@ client.once('ready', async () => {
 
     if (alterou) syncDB();
   }, 300000);
+  }
 });
 
 client.on('shardDisconnect', () => atualizarPainelStatus().catch(() => {}));
@@ -2917,32 +2944,41 @@ const RD4X_AI_MODEL = 'openai/gpt-oss-120b';
 const RD4X_AI_COOLDOWN = 5000;
 
 const rd4xAiCooldown = new Map();
+let cacheDocumentosAI = { conteudo: null, assinatura: '' };
+
 function carregarDocumentosRD4XAI() {
   const pasta = path.join(__dirname, 'rd4x_ai');
+  const arquivos = ['personality.md', 'rules.md', 'knowledge.md'];
 
-  const arquivos = [
-    'personality.md',
-    'rules.md',
-    'knowledge.md'
-  ];
+  const caminhos = [];
+  const assinaturaPartes = [];
 
-  const documentos = arquivos.map(nome => {
+  for (const nome of arquivos) {
     const arquivo = path.join(pasta, nome);
-
     if (!fs.existsSync(arquivo)) {
       throw new Error(`Documento não encontrado: ${nome}`);
     }
+    const stat = fs.statSync(arquivo);
+    caminhos.push({ nome, arquivo });
+    assinaturaPartes.push(`${nome}:${stat.mtimeMs}:${stat.size}`);
+  }
 
+  const assinaturaAtual = assinaturaPartes.join('|');
+  if (cacheDocumentosAI.conteudo && cacheDocumentosAI.assinatura === assinaturaAtual) {
+    return cacheDocumentosAI.conteudo;
+  }
+
+  const documentos = caminhos.map(({ nome, arquivo }) => {
     const conteudo = fs.readFileSync(arquivo, 'utf8').trim();
-
     if (!conteudo) {
       throw new Error(`Documento vazio: ${nome}`);
     }
-
     return conteudo;
   });
 
-  return documentos.join('\n\n---\n\n');
+  const combinado = documentos.join('\n\n---\n\n');
+  cacheDocumentosAI = { conteudo: combinado, assinatura: assinaturaAtual };
+  return combinado;
 }
 
 async function consultarRD4XAI(mensagens) {
@@ -3760,7 +3796,7 @@ client.on('messageCreate', async message => {
     usuariosLiberados.set(nickReal, dados);
 
     if (valorExtra > 0) {
-      historicoVendas.push({
+      registrarVenda({
         nick: nickReal,
         valor: valorExtra,
         tipo: 'renovacao',
@@ -4122,7 +4158,7 @@ client.on('messageCreate', async message => {
     });
 
     if (valor > 0) {
-      historicoVendas.push({
+      registrarVenda({
         nick,
         valor,
         tipo: 'nova_venda',
@@ -4787,37 +4823,7 @@ client.on('messageCreate', async message => {
       )
       .setImage('https://i.ibb.co/MD37N7Wk/lv-0-20261104110433.jpg');
 
-    const menu = new StringSelectMenuBuilder()
-      .setCustomId('criar_ticket')
-      .setPlaceholder('🎟️ Selecione o tipo de atendimento')
-      .addOptions(
-        {
-          label: 'Sistema de Compras',
-          description: 'Adquirir ou renovar seu Painel Admin.',
-          value: 'compras',
-          emoji: '🛒'
-        },
-        {
-          label: 'Reports',
-          description: 'Denunciar jogadores ou situações.',
-          value: 'reports',
-          emoji: '🚨'
-        },
-        {
-          label: 'Reclamações',
-          description: 'Registrar uma reclamação.',
-          value: 'reclamacoes',
-          emoji: '⚠️'
-        },
-        {
-          label: 'Atendimento Geral',
-          description: 'Falar com nossa equipe.',
-          value: 'geral',
-          emoji: '💬'
-        }
-      );
-
-    const row = new ActionRowBuilder().addComponents(menu);
+    const row = construirRowMenuTicket();
     await message.delete().catch(() => {});
 
     return message.channel.send({
@@ -4943,13 +4949,43 @@ client.on('messageCreate', async message => {
 // INTERAÇÕES (SLASH COMMANDS, BOTÕES E MENUS)
 // ============================================================
 
+function construirRowMenuTicket() {
+  const menu = new StringSelectMenuBuilder()
+    .setCustomId('criar_ticket')
+    .setPlaceholder('🎟️ Selecione o tipo de atendimento')
+    .addOptions(
+      {
+        label: 'Sistema de Compras',
+        description: 'Adquirir ou renovar seu Painel Admin.',
+        value: 'compras',
+        emoji: '🛒'
+      },
+      {
+        label: 'Reports',
+        description: 'Denunciar jogadores ou situações.',
+        value: 'reports',
+        emoji: '🚨'
+      },
+      {
+        label: 'Reclamações',
+        description: 'Registrar uma reclamação.',
+        value: 'reclamacoes',
+        emoji: '⚠️'
+      },
+      {
+        label: 'Atendimento Geral',
+        description: 'Falar com nossa equipe.',
+        value: 'geral',
+        emoji: '💬'
+      }
+    );
+
+  return new ActionRowBuilder().addComponents(menu);
+}
+
 client.on('interactionCreate', async interaction => {
   try {
     if (await tratarInteracaoAvaliacao(interaction)) return;
-  } catch (erro) {
-    logErro('AVALIACAO', 'Erro ao tratar interação de avaliação:', erro);
-    return;
-  }
 
   if (interaction.isChatInputCommand() && interaction.commandName === 'botinfo') {
     const uptimeSeg = Math.floor(process.uptime());
@@ -5326,8 +5362,7 @@ client.on('interactionCreate', async interaction => {
       });
     }
     purchaseTermsAccepted.add(String(interaction.user.id));
-syncDB();
-saveDB(true);
+    syncDB(true);
 
     return interaction.update({
       content: `✅ Termos aceitos! Seu ticket foi criado: ${resultado.channel}`,
@@ -5354,37 +5389,7 @@ saveDB(true);
     });
   }
 
-  const menuReset = new StringSelectMenuBuilder()
-    .setCustomId('criar_ticket')
-    .setPlaceholder('🎟️ Selecione o tipo de atendimento')
-    .addOptions(
-      {
-        label: 'Sistema de Compras',
-        description: 'Adquirir ou renovar seu Painel Admin.',
-        value: 'compras',
-        emoji: '🛒'
-      },
-      {
-        label: 'Reports',
-        description: 'Denunciar jogadores ou situações.',
-        value: 'reports',
-        emoji: '🚨'
-      },
-      {
-        label: 'Reclamações',
-        description: 'Registrar uma reclamação.',
-        value: 'reclamacoes',
-        emoji: '⚠️'
-      },
-      {
-        label: 'Atendimento Geral',
-        description: 'Falar com nossa equipe.',
-        value: 'geral',
-        emoji: '💬'
-      }
-    );
-
-  const rowReset = new ActionRowBuilder().addComponents(menuReset);
+  const rowReset = construirRowMenuTicket();
   await interaction.message.edit({ components: [rowReset] }).catch(() => {});
 
   const guild = interaction.guild;
@@ -5473,6 +5478,17 @@ if (purchaseTermsAccepted.has(String(member.id))) {
     components: [rowTermos],
     ephemeral: true
   });
+  } catch (erro) {
+    logErro('INTERACTION', 'Erro não tratado em interação:', erro);
+    if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
+      await interaction
+        .reply({
+          content: '❌ Ocorreu um erro interno ao processar sua interação. Tente novamente.',
+          ephemeral: true
+        })
+        .catch(() => {});
+    }
+  }
 });
 
 // ============================================================
