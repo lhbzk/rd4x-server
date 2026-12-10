@@ -3158,24 +3158,21 @@ function montarContextoSeguroBanco(userId, textoMensagem) {
   ].join('\n');
 }
 
-async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
-  if (!guild) return 'Nenhum canal público consultado.';
+const cacheCanaisAbertos = {
+  guildId: null,
+  expiraEm: 0,
+  mensagens: []
+};
 
-  const stopWords = new Set([
-    'para', 'como', 'qual', 'quais', 'onde', 'quero', 'saber', 'sobre', 'está',
-    'esta', 'isso', 'esse', 'essa', 'com', 'sem', 'por', 'uma', 'uns', 'umas',
-    'dos', 'das', 'nos', 'nas', 'que', 'tem', 'ter', 'vou', 'vai', 'pode', 'aqui'
-  ]);
-
-  const termos = String(pergunta || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(t => t.length >= 3 && !stopWords.has(t));
-
-  if (termos.length === 0) return 'Sem termos específicos para busca em canais.';
+async function obterMensagensCanaisAbertosCache(guild) {
+  const agora = Date.now();
+  if (
+    cacheCanaisAbertos.guildId === guild.id &&
+    cacheCanaisAbertos.expiraEm > agora &&
+    Array.isArray(cacheCanaisAbertos.mensagens)
+  ) {
+    return cacheCanaisAbertos.mensagens;
+  }
 
   const everyoneRole = guild.roles.everyone;
   const canaisAbertos = guild.channels.cache.filter(c => {
@@ -3190,48 +3187,87 @@ async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
     );
   });
 
-  const resultados = [];
+  const listaCanais = [...canaisAbertos.values()].slice(0, 12);
+  const coletadas = [];
 
-  for (const canal of canaisAbertos.values()) {
-    const msgs = await canal.messages.fetch({ limit: 40 }).catch(() => null);
-    if (!msgs) continue;
+  await Promise.all(
+    listaCanais.map(async canal => {
+      const msgs = await canal.messages.fetch({ limit: 20 }).catch(() => null);
+      if (!msgs) return;
 
-    for (const m of msgs.values()) {
-      const partes = [];
-      if (m.content) partes.push(m.content);
-      for (const emb of m.embeds || []) {
-        if (emb.title) partes.push(emb.title);
-        if (emb.description) partes.push(emb.description);
-        for (const f of emb.fields || []) {
-          partes.push(`${f.name}: ${f.value}`);
+      for (const m of msgs.values()) {
+        const partes = [];
+        if (m.content) partes.push(m.content);
+        for (const emb of m.embeds || []) {
+          if (emb.title) partes.push(emb.title);
+          if (emb.description) partes.push(emb.description);
+          for (const f of emb.fields || []) {
+            partes.push(`${f.name}: ${f.value}`);
+          }
         }
-      }
 
-      const textoCompleto = partes.join(' | ').trim();
-      if (!textoCompleto) continue;
+        const textoCompleto = partes.join(' | ').trim();
+        if (!textoCompleto) continue;
 
-      const normalizado = textoCompleto
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
+        const normalizado = textoCompleto
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '');
 
-      let pontos = 0;
-      for (const termo of termos) {
-        if (normalizado.includes(termo)) pontos++;
-      }
-
-      if (pontos > 0) {
-        resultados.push({
-          pontos,
+        coletadas.push({
           canal: canal.name,
-          trecho: textoCompleto.slice(0, 600)
+          normalizado,
+          trecho: textoCompleto.slice(0, 450)
         });
       }
+    })
+  );
+
+  cacheCanaisAbertos.guildId = guild.id;
+  cacheCanaisAbertos.expiraEm = agora + 120 * 1000;
+  cacheCanaisAbertos.mensagens = coletadas;
+  return coletadas;
+}
+
+async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
+  if (!guild) return 'Nenhum canal público consultado.';
+
+  const stopWords = new Set([
+    'para', 'como', 'qual', 'quais', 'onde', 'quero', 'saber', 'sobre', 'está',
+    'esta', 'isso', 'esse', 'essa', 'com', 'sem', 'por', 'uma', 'uns', 'umas',
+    'dos', 'das', 'nos', 'nas', 'que', 'tem', 'ter', 'vou', 'vai', 'pode', 'aqui',
+    'servidor', 'server', 'funciona', 'falar', 'ajuda', 'duvida', 'duvidas'
+  ]);
+
+  const termos = String(pergunta || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(t => t.length >= 3 && !stopWords.has(t));
+
+  if (termos.length === 0) return 'Sem termos específicos para busca em canais.';
+
+  const baseMensagens = await obterMensagensCanaisAbertosCache(guild);
+  const resultados = [];
+
+  for (const item of baseMensagens) {
+    let pontos = 0;
+    for (const termo of termos) {
+      if (item.normalizado.includes(termo)) pontos++;
+    }
+    if (pontos > 0) {
+      resultados.push({
+        pontos,
+        canal: item.canal,
+        trecho: item.trecho
+      });
     }
   }
 
   resultados.sort((a, b) => b.pontos - a.pontos);
-  const melhores = resultados.slice(0, 6);
+  const melhores = resultados.slice(0, 4);
 
   if (melhores.length === 0) {
     return 'Nenhuma informação correspondente encontrada nos canais públicos do servidor.';
@@ -3316,10 +3352,13 @@ async function processarTicketRD4XAI(message) {
 
     const instrucoes = carregarDocumentosRD4XAI();
     const contextoBanco = montarContextoSeguroBanco(message.author.id, texto);
-    const contextoCanais = await buscarInformacoesNosCanaisAbertos(
-      message.guild,
-      texto || dadosTicket.tipo || 'compras painel admin'
-    );
+    const contextoCanais = await Promise.race([
+      buscarInformacoesNosCanaisAbertos(
+        message.guild,
+        texto || dadosTicket.tipo || 'compras painel admin'
+      ),
+      new Promise(resolve => setTimeout(() => resolve('Busca de canais ignorada por tempo limite.'), 2500))
+    ]);
 
     const msgsRecentes = await message.channel.messages.fetch({ limit: 12 }).catch(() => null);
     const historico = msgsRecentes
@@ -3364,10 +3403,15 @@ async function processarTicketRD4XAI(message) {
       }
     ];
 
-    const respostaBruta = await consultarRD4XAI(mensagens, {
-      temperature: 0.5,
-      maxTokens: 900
-    });
+    const respostaBruta = await Promise.race([
+      consultarRD4XAI(mensagens, {
+        temperature: 0.5,
+        maxTokens: 900
+      }),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Timeout na resposta da IA (20s).')), 20000)
+      )
+    ]);
 
     const textoExtraido = extrairRespostaTextoIA(respostaBruta);
 
