@@ -253,7 +253,8 @@ const DEFAULT_DB = {
   avisos: {},
   avaliacoes: [],
   avaliacoesPendentes: {},
-  painelStatus: { messageId: null }
+  painelStatus: { messageId: null },
+  vincularAutorizados: {}
 };
 
 function loadDB() {
@@ -276,6 +277,8 @@ function loadDB() {
 }
 
 let db = loadDB();
+if (!db.vincularAutorizados || typeof db.vincularAutorizados !== 'object') db.vincularAutorizados = {};
+const cooldownSuporte = new Map();
 let saveTimer = null;
 
 function saveDB(immediate = false) {
@@ -551,32 +554,21 @@ function buscarUsuarioVipPorDiscord(discordId) {
 }
 
 function construirCardVipCliente(nickReal, dados, titulo = '💎 Carteirinha VIP — RD4X Hub') {
-  const agora = Date.now();
-  const validade =
-    dados.expiraEm === 'perm'
-      ? '♾️ Vitalício / Permanente'
-      : `${formatarDuracaoMs(Number(dados.expiraEm) - agora)} (<t:${Math.floor(Number(dados.expiraEm) / 1000)}:R>)`;
-
-  const hwidStatus =
-    !dados.hwid || dados.hwid === 'LIVRE'
-      ? '🟢 Livre (pronto para vincular)'
-      : `🔒 Vinculado (\`${String(dados.hwid).slice(0, 14)}...\`)`;
-
-  const escudoStatus = dados.antiTarget ? '🛡️ Ativado (Staff)' : '⚪ Desativado';
-  const execucoesVip = Number(dados.execucoesVip || 0);
+  const validade = dados.expiraEm === 'perm'
+    ? '♾️ Permanente'
+    : Number(dados.expiraEm) > Date.now()
+      ? formatarDuracaoMs(Number(dados.expiraEm) - Date.now())
+      : 'Expirado';
 
   return new EmbedBuilder()
     .setTitle(titulo)
     .setColor(0xd4af37)
-    .addFields(
-      { name: '👤 Nick Roblox', value: `\`${nickReal}\``, inline: true },
-      { name: '🏅 Plano', value: '`VIP PREMIUM`', inline: true },
-      { name: '🎮 Execuções VIP', value: `\`${execucoesVip}\``, inline: true },
-      { name: '⏳ Validade', value: validade, inline: false },
-      { name: '💻 Status do HWID', value: hwidStatus, inline: true },
-      { name: '🛡️ Escudo Anti-Target', value: escudoStatus, inline: true }
+    .setDescription(
+      `**Conta:** \`${String(nickReal).slice(0, 80)}\`\n` +
+      `**Plano:** VIP Premium\n` +
+      `**Validade:** ${validade}`
     )
-    .setFooter({ text: 'RD4X Hub • Para reset de HWID, abra um ticket com a Staff' })
+    .setFooter({ text: 'RD4X Hub • Consulte a equipe para suporte' })
     .setTimestamp();
 }
 
@@ -3417,7 +3409,7 @@ client.on('messageCreate', async message => {
         {
           name: '🎫 Tickets',
           value:
-            '`!painel` • `!fechar` • `!suporte` • `!assumir` • `!soltar` • `!tickets` • `!addmembro` • `!remmembro` • `!renomear` • `!notas`'
+            '`!painel` • `!fechar` • `!suporte` • `!conceder vinc @membro` • `!assumir` • `!soltar` • `!tickets` • `!addmembro` • `!remmembro` • `!renomear` • `!notas`'
         },
         {
           name: '💎 Clientes & VIP',
@@ -3427,7 +3419,7 @@ client.on('messageCreate', async message => {
         {
           name: '🔄 HWID & Segurança',
           value:
-            '`!resetarhwid` • `!blacklist` • `!unblacklist` • `!verblacklist` • `!avisar` • `!avisos` • `!logs`'
+            '`!hwid [nick]` • `!resetarhwid` • `!blacklist` • `!unblacklist` • `!verblacklist` • `!avisar` • `!avisos` • `!logs`'
         },
         {
           name: '📋 Organização de Atendimento',
@@ -4256,50 +4248,64 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!status') {
-    const nick = args[1];
-    if (!nick) {
-      return message.reply('⚠️ Use `!status [nick]`');
-    }
-
+    const nick = args.slice(1).join(' ').trim();
+    if (!nick) return message.reply('⚠️ Use `!status [nick]`.');
     const achado = buscarUsuarioVip(nick);
-    return message.reply(
-      achado || nick === ID_DONO
-        ? `🟢 **${achado ? achado.chave : nick}** possui painel ativo.`
-        : `🔴 **${nick}** não possui registro ativo.`
-    );
+    const ativo = Boolean(achado && (achado.dados?.expiraEm === 'perm' || Number(achado.dados?.expiraEm) > Date.now()));
+    const dono = nick === ID_DONO;
+    return message.reply(ativo || dono
+      ? `🟢 **${achado?.chave || nick}** — VIP ativo.`
+      : `🔴 **${nick}** — sem VIP ativo.`);
   }
 
   if (comando === '!tempo') {
-    const nick = args[1];
-    if (!nick) {
-      return message.reply('⚠️ Use `!tempo [nick]`');
-    }
-
+    const nick = args.slice(1).join(' ').trim();
+    if (!nick) return message.reply('⚠️ Use `!tempo [nick]`.');
     const achado = buscarUsuarioVip(nick);
-    if (!achado) {
-      return message.reply(`❌ **${nick}** não está cadastrado.`);
-    }
-
-    const { chave: nickReal, dados } = achado;
-    if (dados.expiraEm === 'perm') {
-      return message.reply(`♾️ **${nickReal}** possui painel permanente.`);
-    }
-
-    const restante = Number(dados.expiraEm) - Date.now();
-    if (restante <= 0) {
-      return message.reply(`⏱️ O painel de **${nickReal}** já expirou.`);
-    }
-
-    return message.reply(
-      `⏳ Restam aproximadamente **${formatarDuracaoMs(restante)}** para **${nickReal}**.`
-    );
+    if (!achado) return message.reply(`🔴 **${nick}** — sem VIP ativo.`);
+    if (achado.dados?.expiraEm === 'perm') return message.reply(`♾️ **${achado.chave}** — VIP permanente.`);
+    const restante = Number(achado.dados?.expiraEm) - Date.now();
+    if (!Number.isFinite(restante) || restante <= 0) return message.reply(`⏱️ **${achado.chave}** — VIP expirado.`);
+    return message.reply(`⏳ **${achado.chave}** — ${formatarDuracaoMs(restante)} restantes.`);
   }
 
   if (comando === '!suporte') {
-    return message.reply({
-      content: `🆘 **Ajuda solicitada!**\n\nAguarde os administradores. <@&${ID_CARGO_ADMIN}>`,
-      allowedMentions: { roles: [ID_CARGO_ADMIN] }
-    });
+    const agora = Date.now();
+    const ultimoUso = cooldownSuporte.get(message.author.id) || 0;
+    if (agora - ultimoUso < 60_000) {
+      const faltam = Math.ceil((60_000 - (agora - ultimoUso)) / 1000);
+      await message.delete().catch(() => {});
+      return message.author.send(`⏳ Aguarde ${faltam}s para solicitar suporte novamente.`).catch(() => {});
+    }
+    cooldownSuporte.set(message.author.id, agora);
+    await message.delete().catch(() => {});
+    try {
+      await message.author.send('🆘 Sua solicitação de suporte foi registrada. Aguarde a equipe; se necessário, abra um ticket.');
+    } catch {
+      cooldownSuporte.delete(message.author.id);
+      return message.channel.send(`<@${message.author.id}> não consegui enviar a confirmação no privado. Ative suas DMs e tente novamente.`)
+        .then(m => setTimeout(() => m.delete().catch(() => {}), 10000)).catch(() => {});
+    }
+    const canalLogs = await obterCanalLogs(message.guild).catch(() => null);
+    if (canalLogs) await canalLogs.send({
+      content: `🆘 Solicitação de suporte de <@${message.author.id}> em <#${message.channel.id}>${ID_CARGO_ADMIN ? ` <@&${ID_CARGO_ADMIN}>` : ''}`,
+      allowedMentions: { users: [message.author.id], roles: ID_CARGO_ADMIN ? [ID_CARGO_ADMIN] : [] }
+    }).catch(err => logErro('SUPORTE', 'Não foi possível notificar a equipe:', err));
+    return;
+  }
+
+  if (comando === '!hwid') {
+    if (!admin) {
+      await message.delete().catch(() => {});
+      return message.author.send('❌ Apenas administradores podem consultar HWID.').catch(() => {});
+    }
+    const nick = args.slice(1).join(' ').trim();
+    await message.delete().catch(() => {});
+    if (!nick) return message.author.send('⚠️ Use `!hwid [Nick]`.').catch(() => {});
+    const achado = buscarUsuarioVip(nick);
+    if (!achado) return message.author.send(`❌ Não encontrei **${nick}** na base VIP.`).catch(() => {});
+    const hwid = String(achado.dados?.hwid || 'LIVRE');
+    return message.author.send(`HWID de ${achado.chave}:\n\`\`\`\n${hwid.slice(0, 1800)}\n\`\`\``).catch(() => {});
   }
 
   if (comando === '!assumir') {
@@ -4770,6 +4776,7 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!painel') {
+    if (!admin) return message.reply('❌ Apenas administradores podem publicar o painel de tickets.');
     const embed = new EmbedBuilder()
       .setColor(0xff0000)
       .setTitle(`${message.guild.name} SUPORTE\nTICKETS`)
@@ -4819,10 +4826,28 @@ client.on('messageCreate', async message => {
     });
   }
 
+  if (comando === '!conceder') {
+    if (!admin) return message.reply('❌ Apenas administradores podem conceder autorização.');
+    const tipo = String(args[1] || '').toLowerCase();
+    const alvo = message.mentions.members.first();
+    if (tipo !== 'vinc' || !alvo) return message.reply('⚠️ Use `!conceder vinc @membro`.');
+    if (db.vincularAutorizados[alvo.id]) return message.reply(`ℹ️ <@${alvo.id}> já possui autorização pendente.`);
+    db.vincularAutorizados[alvo.id] = { grantedAt: Date.now(), grantedBy: message.author.id };
+    audit(message.author.tag, 'grant_vip_link_once', alvo.id);
+    saveDB();
+    return message.reply(`✅ Autorização de uso único concedida a <@${alvo.id}>.`);
+  }
+
   if (comando === '!vincular') {
     const nick = args[1];
-    if (!nick) {
-      return message.reply('⚠️ Use `!vincular [seu_nick_roblox]` para vincular sua conta VIP.');
+    if (!nick) return message.reply('⚠️ Use `!vincular [seu_nick_roblox]` para vincular sua conta VIP.');
+    const autorizacao = db.vincularAutorizados[message.author.id];
+    if (!autorizacao || Date.now() - Number(autorizacao.grantedAt || 0) > 24 * 60 * 60 * 1000) {
+      if (autorizacao) {
+        delete db.vincularAutorizados[message.author.id];
+        saveDB();
+      }
+      return message.reply('🔒 Você precisa de uma autorização recente da equipe para usar `!vincular`.');
     }
 
     const achado = buscarUsuarioVip(nick);
@@ -4840,6 +4865,7 @@ client.on('messageCreate', async message => {
       await message.member.roles.add(ID_CARGO_CLIENTE).catch(() => {});
     }
 
+    delete db.vincularAutorizados[message.author.id];
     audit(message.author.tag, 'vip_self_link', achado.chave, { discordId: message.author.id });
     syncDB();
 
@@ -4850,8 +4876,7 @@ client.on('messageCreate', async message => {
     const vinculados = buscarUsuarioVipPorDiscord(message.author.id);
     if (vinculados.length === 0) {
       return message.reply(
-        '💎 Você ainda não possui um plano VIP vinculado ao seu Discord.\n' +
-        'Se já comprou, use `!vincular [seu_nick_roblox]` ou abra um ticket de suporte.'
+        '💎 Nenhum VIP vinculado à sua conta. Se necessário, fale com a equipe.'
       );
     }
 
@@ -4878,24 +4903,12 @@ client.on('messageCreate', async message => {
         new EmbedBuilder()
           .setTitle('🤖 Central de Ajuda — RD4X Hub')
           .setColor(0xff0033)
-          .setDescription('Comandos para clientes e atendimento.')
+          .setDescription('Comandos disponíveis para membros')
           .addFields(
-            {
-              name: '🎫 Atendimento',
-              value: '`!suporte` — chama a equipe.\n`/botinfo` — informações do bot.'
-            },
-            {
-              name: '💎 Área VIP (Autoatendimento)',
-              value:
-                '`!meuvip` ou `/meu-vip` — carteirinha, auto-reset de HWID e Escudo Anti-Target.\n' +
-                '`!vincular [nick]` — vincula seu VIP ao Discord.\n' +
-                '`!tempo [nick]` • `!status [nick]` • `/status-vip`'
-            },
-            {
-              name: '🛡️ Staff',
-              value: 'Administradores: use `!admin_help` para ver todos os comandos.'
-            }
+            { name: '🎫 Atendimento', value: '`!suporte` — solicitar ajuda à equipe.\n`/botinfo` — informações básicas do bot.' },
+            { name: '💎 Área VIP', value: '`!meuvip` ou `!vip` — consultar seu plano.\n`!vincular [nick]` — disponível após autorização da equipe.' }
           )
+          .setFooter({ text: 'Administradores: !admin_help' })
           .setTimestamp()
       ]
     });
