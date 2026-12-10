@@ -82,6 +82,8 @@ const ID_CANAL_AVALIACOES = envTexto('ID_CANAL_AVALIACOES');
 const ID_CANAL_GERAR = envTexto('ID_CANAL_GERAR');
 const ID_CANAL_SUGESTOES = envTexto('ID_CANAL_SUGESTOES');
 const GROQ_API_KEY = envTexto('GROQ_API_KEY');
+const GEMINI_API_KEY = envTexto('GEMINI_API_KEY');
+const GEMINI_AI_MODEL = envTexto('GEMINI_AI_MODEL', 'gemini-2.5-flash');
 
 const GUILD_ID = envTexto('GUILD_ID');
 const DISCORD_CLIENT_ID = envTexto('DISCORD_CLIENT_ID');
@@ -1793,39 +1795,41 @@ async function executarAberturaTicket(guild, member, parentCategory, modalidade,
 
   syncDB();
 
-  const mensagensModalidade = {
-    compras:
-      `💳 **Sistema de Compras**\n\n` +
-      `Para adquirir seu Painel Admin, envie o PIX para:\n` +
-      `\`${CHAVE_PIX}\`\n\n` +
-      `Depois informe seu **nick do Roblox**, **plano/duração** e envie o **comprovante de pagamento**.`,
+  if (!iaTicketDisponivel()) {
+    const mensagensModalidade = {
+      compras:
+        `💳 **Sistema de Compras**\n\n` +
+        `Para adquirir seu Painel Admin, envie o PIX para:\n` +
+        `\`${CHAVE_PIX}\`\n\n` +
+        `Depois informe seu **nick do Roblox**, **plano/duração** e envie o **comprovante de pagamento**.`,
 
-    reports:
-      `🚨 **Sistema de Reports**\n\n` +
-      `Descreva detalhadamente sua denúncia.\n\n` +
-      `Informe o usuário envolvido, explique o ocorrido e envie provas, como imagens ou vídeos, se possível.`,
+      reports:
+        `🚨 **Sistema de Reports**\n\n` +
+        `Descreva detalhadamente sua denúncia.\n\n` +
+        `Informe o usuário envolvido, explique o ocorrido e envie provas, como imagens ou vídeos, se possível.`,
 
-    reclamacoes:
-      `⚠️ **Reclamações**\n\n` +
-      `Conte detalhadamente o motivo da sua reclamação.\n\n` +
-      `Explique o que aconteceu e envie imagens ou outras evidências, caso tenha.`,
+      reclamacoes:
+        `⚠️ **Reclamações**\n\n` +
+        `Conte detalhadamente o motivo da sua reclamação.\n\n` +
+        `Explique o que aconteceu e envie imagens ou outras evidências, caso tenha.`,
 
-    geral:
-      `💬 **Atendimento Geral**\n\n` +
-      `Olá! Como podemos ajudar?\n\n` +
-      `Descreva sua dúvida ou solicitação para que nossa equipe possa atendê-lo.`
-  };
+      geral:
+        `💬 **Atendimento Geral**\n\n` +
+        `Olá! Como podemos ajudar?\n\n` +
+        `Descreva sua dúvida ou solicitação para que nossa equipe possa atendê-lo.`
+    };
 
-  await channel.send({
-    content:
-      `<@${member.user.id}>\n\n` +
-      mensagensModalidade[modalidade] +
-      `\n\nAguarde o atendimento da nossa equipe. <@&${ID_CARGO_ADMIN}>`,
-    allowedMentions: {
-      users: [member.user.id],
-      roles: [ID_CARGO_ADMIN]
-    }
-  });
+    await channel.send({
+      content:
+        `<@${member.user.id}>\n\n` +
+        mensagensModalidade[modalidade] +
+        `\n\nAguarde o atendimento da nossa equipe. <@&${ID_CARGO_ADMIN}>`,
+      allowedMentions: {
+        users: [member.user.id],
+        roles: [ID_CARGO_ADMIN]
+      }
+    });
+  }
 
   await registrarLogTicket(
     guild,
@@ -2584,6 +2588,8 @@ client.once('ready', async () => {
   }, 60000);
 
   setInterval(async () => {
+    if (iaTicketDisponivel()) return;
+
     const agora = Date.now();
     let alterou = false;
 
@@ -2941,10 +2947,20 @@ async function construirEmbedCheck(nickBuscado) {
 ============================================================ */
 
 const RD4X_AI_MODEL = 'openai/gpt-oss-120b';
-const RD4X_AI_COOLDOWN = 5000;
+const RD4X_AI_COOLDOWN = 4500;
+const RD4X_AI_FALHA_COOLDOWN_MS = 5 * 60 * 1000;
 
 const rd4xAiCooldown = new Map();
 let cacheDocumentosAI = { conteudo: null, assinatura: '' };
+let groqIndisponivelAte = 0;
+let geminiIndisponivelAte = 0;
+
+function iaTicketDisponivel() {
+  const agora = Date.now();
+  const groqOk = Boolean(GROQ_API_KEY) && agora >= groqIndisponivelAte;
+  const geminiOk = Boolean(GEMINI_API_KEY) && agora >= geminiIndisponivelAte;
+  return groqOk || geminiOk;
+}
 
 function carregarDocumentosRD4XAI() {
   const pasta = path.join(__dirname, 'rd4x_ai');
@@ -2981,7 +2997,7 @@ function carregarDocumentosRD4XAI() {
   return combinado;
 }
 
-async function consultarRD4XAI(mensagens) {
+async function consultarGroqRD4X(mensagens, { temperature = 0.7, maxTokens = 1000 } = {}) {
   if (!GROQ_API_KEY) {
     throw new Error('GROQ_API_KEY não está configurada.');
   }
@@ -2997,8 +3013,8 @@ async function consultarRD4XAI(mensagens) {
       body: JSON.stringify({
         model: RD4X_AI_MODEL,
         messages: mensagens,
-        temperature: 0.7,
-        max_tokens: 1000
+        temperature,
+        max_tokens: maxTokens
       })
     }
   );
@@ -3019,13 +3035,335 @@ async function consultarRD4XAI(mensagens) {
     throw new Error('A Groq retornou uma resposta vazia.');
   }
 
+  groqIndisponivelAte = 0;
   return conteudo.trim();
+}
+
+async function consultarGeminiRD4X(mensagens, { temperature = 0.7, maxTokens = 1000 } = {}) {
+  if (!GEMINI_API_KEY) {
+    throw new Error('GEMINI_API_KEY não está configurada.');
+  }
+
+  const systemParts = mensagens
+    .filter(m => m.role === 'system')
+    .map(m => m.content)
+    .join('\n\n');
+
+  const contents = mensagens
+    .filter(m => m.role !== 'system')
+    .map(m => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: String(m.content || '') }]
+    }));
+
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    GEMINI_AI_MODEL
+  )}:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`;
+
+  const resposta = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...(systemParts ? { systemInstruction: { parts: [{ text: systemParts }] } } : {}),
+      contents,
+      generationConfig: {
+        temperature,
+        maxOutputTokens: maxTokens
+      }
+    })
+  });
+
+  const dados = await resposta.json().catch(() => ({}));
+
+  if (!resposta.ok) {
+    throw new Error(
+      `Gemini HTTP ${resposta.status}: ${
+        dados.error?.message || 'Erro desconhecido'
+      }`
+    );
+  }
+
+  const texto = dados.candidates?.[0]?.content?.parts
+    ?.map(p => p.text || '')
+    .join('')
+    .trim();
+
+  if (!texto) {
+    throw new Error('O Gemini retornou uma resposta vazia.');
+  }
+
+  geminiIndisponivelAte = 0;
+  return texto;
+}
+
+async function consultarRD4XAI(mensagens, opcoes = {}) {
+  let erroGroq = null;
+
+  if (GROQ_API_KEY) {
+    try {
+      return await consultarGroqRD4X(mensagens, opcoes);
+    } catch (err) {
+      erroGroq = err;
+      groqIndisponivelAte = Date.now() + RD4X_AI_FALHA_COOLDOWN_MS;
+      logErro('RD4X AI', 'Groq falhou, alternando para Gemini:', err.message);
+    }
+  }
+
+  if (GEMINI_API_KEY) {
+    try {
+      return await consultarGeminiRD4X(mensagens, opcoes);
+    } catch (errGemini) {
+      geminiIndisponivelAte = Date.now() + RD4X_AI_FALHA_COOLDOWN_MS;
+      throw new Error(
+        `Todas as APIs de IA falharam. Groq: ${erroGroq?.message || 'não configurada'} | Gemini: ${errGemini.message}`
+      );
+    }
+  }
+
+  throw erroGroq || new Error('Nenhuma API de IA configurada.');
+}
+
+function montarContextoSeguroBanco(userId, textoMensagem) {
+  const agora = Date.now();
+  const registros = Object.entries(db.usuariosLiberados || {});
+  const encontrados = [];
+
+  for (const [nick, info] of registros) {
+    if (!info || typeof info !== 'object') continue;
+    const mesmoDiscord = String(info.discordId || '') === String(userId);
+    const citadoNoTexto =
+      nick.length >= 3 && textoMensagem.toLowerCase().includes(nick.toLowerCase());
+
+    if (mesmoDiscord || citadoNoTexto) {
+      const expiraEm = info.expiraEm ? Number(info.expiraEm) : null;
+      const ativo = !expiraEm || expiraEm > agora;
+      encontrados.push(
+        `Nick: ${nick} | Status VIP: ${ativo ? 'Ativo' : 'Expirado'}` +
+          (expiraEm
+            ? ` | Expira em: ${new Date(expiraEm).toLocaleDateString('pt-BR', {
+                timeZone: 'America/Sao_Paulo'
+              })}`
+            : ' | Plano: Permanente')
+      );
+    }
+  }
+
+  return [
+    `Sistema em manutenção: ${db.manutencao ? `Sim (${db.motivoManutencao || 'sem detalhe'})` : 'Não'}`,
+    `Horário de atendimento humano: ${textoHorarioAtendimento()} (${atendimentoAberto() ? 'Dentro do horário' : 'Fora do horário'})`,
+    `Total de clientes cadastrados: ${registros.length}`,
+    encontrados.length > 0
+      ? `Registros relacionados ao atendimento:\n- ${encontrados.join('\n- ')}`
+      : 'Nenhum VIP vinculado encontrado para este usuário na consulta atual.'
+  ].join('\n');
+}
+
+async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
+  if (!guild) return 'Nenhum canal público consultado.';
+
+  const stopWords = new Set([
+    'para', 'como', 'qual', 'quais', 'onde', 'quero', 'saber', 'sobre', 'está',
+    'esta', 'isso', 'esse', 'essa', 'com', 'sem', 'por', 'uma', 'uns', 'umas',
+    'dos', 'das', 'nos', 'nas', 'que', 'tem', 'ter', 'vou', 'vai', 'pode', 'aqui'
+  ]);
+
+  const termos = String(pergunta || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(t => t.length >= 3 && !stopWords.has(t));
+
+  if (termos.length === 0) return 'Sem termos específicos para busca em canais.';
+
+  const everyoneRole = guild.roles.everyone;
+  const canaisAbertos = guild.channels.cache.filter(c => {
+    if (!c || !c.isTextBased() || c.isThread()) return false;
+    if (String(c.name || '').startsWith('ticket-')) return false;
+    if ([ID_CANAL_LOGS, ID_CANAL_LOGS_ARCLO].includes(c.id)) return false;
+
+    const perms = c.permissionsFor(everyoneRole);
+    return Boolean(
+      perms?.has(PermissionFlagsBits.ViewChannel) &&
+      perms?.has(PermissionFlagsBits.ReadMessageHistory)
+    );
+  });
+
+  const resultados = [];
+
+  for (const canal of canaisAbertos.values()) {
+    const msgs = await canal.messages.fetch({ limit: 40 }).catch(() => null);
+    if (!msgs) continue;
+
+    for (const m of msgs.values()) {
+      const partes = [];
+      if (m.content) partes.push(m.content);
+      for (const emb of m.embeds || []) {
+        if (emb.title) partes.push(emb.title);
+        if (emb.description) partes.push(emb.description);
+        for (const f of emb.fields || []) {
+          partes.push(`${f.name}: ${f.value}`);
+        }
+      }
+
+      const textoCompleto = partes.join(' | ').trim();
+      if (!textoCompleto) continue;
+
+      const normalizado = textoCompleto
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+      let pontos = 0;
+      for (const termo of termos) {
+        if (normalizado.includes(termo)) pontos++;
+      }
+
+      if (pontos > 0) {
+        resultados.push({
+          pontos,
+          canal: canal.name,
+          trecho: textoCompleto.slice(0, 600)
+        });
+      }
+    }
+  }
+
+  resultados.sort((a, b) => b.pontos - a.pontos);
+  const melhores = resultados.slice(0, 6);
+
+  if (melhores.length === 0) {
+    return 'Nenhuma informação correspondente encontrada nos canais públicos do servidor.';
+  }
+
+  return melhores
+    .map(r => `[Canal #${r.canal}]: ${r.trecho}`)
+    .join('\n\n');
+}
+
+async function processarTicketRD4XAI(message) {
+  try {
+    if (!message.guild || message.author.bot) return false;
+    if (!message.channel.name?.startsWith('ticket-')) return false;
+    if (ticketsFechando.has(message.channel.id)) return false;
+
+    // Comandos com prefixo "!" continuam funcionando normalmente
+    if (message.content?.trim().startsWith('!')) return false;
+
+    const dadosTicket = ticketData(message.channel.id, message.author.id);
+
+    // Se um admin escreveu !assumir, a IA para de responder
+    if (dadosTicket.assumidoPor) return true;
+
+    // Se um admin falar no ticket sem !assumir, a IA não atropela
+    if (isAdmin(message.member, message.author.id)) return true;
+
+    // Se nenhuma das APIs estiver disponível, ativa o modo de respostas automáticas
+    if (!iaTicketDisponivel()) return false;
+
+    const texto = message.content?.trim() || '';
+    const temAnexo = message.attachments.size > 0;
+    if (!texto && !temAnexo) return true;
+
+    const chaveCooldown = `${message.channel.id}:${message.author.id}`;
+    const ultimoUso = rd4xAiCooldown.get(chaveCooldown) || 0;
+    if (Date.now() - ultimoUso < RD4X_AI_COOLDOWN) return true;
+    rd4xAiCooldown.set(chaveCooldown, Date.now());
+
+    await message.channel.sendTyping().catch(() => {});
+
+    const instrucoes = carregarDocumentosRD4XAI();
+    const contextoBanco = montarContextoSeguroBanco(message.author.id, texto);
+    const contextoCanais = await buscarInformacoesNosCanaisAbertos(
+      message.guild,
+      texto || dadosTicket.tipo || 'compras painel admin'
+    );
+
+    const msgsRecentes = await message.channel.messages.fetch({ limit: 12 }).catch(() => null);
+    const historico = msgsRecentes
+      ? [...msgsRecentes.values()]
+          .filter(m => m.id !== message.id && !m.content?.trim().startsWith('!'))
+          .reverse()
+          .map(m => ({
+            role: m.author.id === client.user?.id ? 'assistant' : 'user',
+            content:
+              m.author.id === client.user?.id
+                ? (m.content || '').slice(0, 1200)
+                : `${m.author.username}: ${(m.content || '[anexo enviado]').slice(0, 1200)}`
+          }))
+      : [];
+
+    const promptSistemaTicket =
+      `${instrucoes}\n\n` +
+      `=== DIRETRIZES DE ATENDIMENTO EM TICKET (RD4X TEAM) ===\n` +
+      `- Você é uma integrante da equipe RD4X Team atendendo dentro de um ticket.\n` +
+      `- Seja natural, objetiva e fale APENAS o necessário para resolver ou orientar o usuário.\n` +
+      `- NUNCA revele dados internos do sistema, tokens, estrutura de banco, chaves privadas, dados de outros usuários ou detalhes internos do bot.\n` +
+      `- Você pode explicar como usar os comandos abertos ao público: !suporte, !vip / !meuvip, !vincular, !status, !tempo, !ajuda, /meu-vip, /status-vip e /botinfo.\n` +
+      `- Chave PIX oficial para compras quando solicitada: ${CHAVE_PIX || 'consultar equipe'}.\n` +
+      `- Quando o usuário perguntar preços, planos, funções ou avisos, use as informações encontradas nos canais abertos do servidor e nos documentos.\n` +
+      `- Se o usuário enviar comprovante, pedir liberação de VIP, reset de HWID, tratar de denúncia/reclamação complexa ou perguntar algo que você não saiba com certeza, NÃO invente: avise que vai chamar os administradores e inclua exatamente a tag [CHAMAR_ADMIN] no final.\n\n` +
+      `=== DADOS DO TICKET ===\n` +
+      `Categoria: ${dadosTicket.tipo || 'geral'} | Status pagamento: ${dadosTicket.pagamento || 'n/a'}\n\n` +
+      `=== CONTEXTO DO BANCO (USO INTERNO — NÃO EXPOR BRUTO) ===\n` +
+      `${contextoBanco}\n\n` +
+      `=== TRECHOS ENCONTRADOS NOS CANAIS ABERTOS DO SERVIDOR ===\n` +
+      `${contextoCanais}`;
+
+    const mensagens = [
+      { role: 'system', content: promptSistemaTicket },
+      ...historico,
+      {
+        role: 'user',
+        content:
+          `Usuário: ${message.author.username}\n` +
+          `Anexos enviados nesta mensagem: ${temAnexo ? `${message.attachments.size} arquivo(s)` : 'nenhum'}\n` +
+          `Mensagem: ${texto || '(Usuário enviou apenas imagem/comprovante)'}`
+      }
+    ];
+
+    const respostaBruta = await consultarRD4XAI(mensagens, {
+      temperature: 0.5,
+      maxTokens: 900
+    });
+
+    const precisaAdmin =
+      respostaBruta.includes('[CHAMAR_ADMIN]') && Boolean(ID_CARGO_ADMIN);
+
+    const textoLimpo = respostaBruta
+      .replace(/\[CHAMAR_ADMIN\]/g, '')
+      .trim();
+
+    if (!textoLimpo) return true;
+
+    const conteudoFinal =
+      textoLimpo.slice(0, precisaAdmin ? 1850 : 1950) +
+      (precisaAdmin ? `\n\n<@&${ID_CARGO_ADMIN}>` : '');
+
+    await message.reply({
+      content: conteudoFinal,
+      allowedMentions: {
+        roles: precisaAdmin ? [ID_CARGO_ADMIN] : [],
+        repliedUser: false
+      }
+    });
+
+    dadosTicket.ultimoContato = Date.now();
+    ticketsAtivos.set(message.channel.id, dadosTicket);
+    syncDB();
+    return true;
+  } catch (error) {
+    rd4xAiCooldown.delete(`${message.channel.id}:${message.author.id}`);
+    logErro('RD4X AI TICKET', 'Falha ao responder ticket, ativando fallback automático:', error);
+    return false;
+  }
 }
 
 async function processarMensagemRD4XAI(message) {
   try {
-    if (!GROQ_API_KEY) {
-      logErro('RD4X AI', 'GROQ_API_KEY não configurada.');
+    if (!GROQ_API_KEY && !GEMINI_API_KEY) {
+      logErro('RD4X AI', 'Nenhuma API de IA (GROQ_API_KEY / GEMINI_API_KEY) configurada.');
       return;
     }
 
@@ -3365,10 +3703,6 @@ client.on('messageCreate', async message => {
     if (message.attachments.size > 0) {
       dados.pagamento = 'comprovante_recebido';
 
-      await message
-        .reply('Aguarde um momento, você já vai ser respondido! ⌛')
-        .catch(() => {});
-
       await registrarLogTicket(
         message.guild,
         message.channel.id,
@@ -3381,6 +3715,15 @@ client.on('messageCreate', async message => {
 
     ticketsAtivos.set(message.channel.id, dados);
     syncDB();
+
+    const atendidoPorIA = await processarTicketRD4XAI(message);
+
+    // Se nenhuma das APIs estiver disponível, volta a resposta automática padrão
+    if (!atendidoPorIA && !message.content?.trim().startsWith('!') && message.attachments.size > 0) {
+      await message
+        .reply('Aguarde um momento, você já vai ser respondido! ⌛')
+        .catch(() => {});
+    }
   }
 
   const args = message.content.trim().split(/\s+/);
