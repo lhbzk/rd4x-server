@@ -73,6 +73,8 @@ function envTexto(nome, padrao = '') {
 const ID_DONO = envTexto('ID_DONO');
 const ID_CARGO_ADMIN = envTexto('ID_CARGO_ADMIN');
 const ID_CARGO_CLIENTE = envTexto('ID_CARGO_CLIENTE');
+// NOVO: cargo que o usuário recebe ao se verificar (usado para saber quais canais a IA pode ler)
+const ID_CARGO_MEMBRO = envTexto('ID_CARGO_MEMBRO');
 const CHAVE_PIX = envTexto('CHAVE_PIX');
 const URL_TERMOS = envTexto('URL_TERMOS', 'https://key-system.ronaldoo-sev7n.workers.dev/terms');
 
@@ -81,6 +83,11 @@ const ID_CANAL_LOGS_ARCLO = envTexto('ID_CANAL_LOGS_ARCLO');
 const ID_CANAL_AVALIACOES = envTexto('ID_CANAL_AVALIACOES');
 const ID_CANAL_GERAR = envTexto('ID_CANAL_GERAR');
 const ID_CANAL_SUGESTOES = envTexto('ID_CANAL_SUGESTOES');
+// NOVO: lista fixa de canais (separados por vírgula) que a IA pode consultar (preços, planos, regras...)
+const IDS_CANAIS_INFO = envTexto('IDS_CANAIS_INFO')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
 const GROQ_API_KEY = envTexto('GROQ_API_KEY');
 const GEMINI_API_KEY = envTexto('GEMINI_API_KEY');
 const GEMINI_AI_MODEL = envTexto('GEMINI_AI_MODEL', 'gemini-2.5-flash');
@@ -152,6 +159,7 @@ const LOGS_TOPICO_ARQUIVAR_MIN = (() => {
     ID_DONO,
     ID_CARGO_ADMIN,
     ID_CARGO_CLIENTE,
+    ID_CARGO_MEMBRO,
     ID_CANAL_LOGS,
     ID_CANAL_LOGS_ARCLO,
     ID_CANAL_AVALIACOES,
@@ -164,6 +172,12 @@ const LOGS_TOPICO_ARQUIVAR_MIN = (() => {
   for (const [nome, valor] of Object.entries(ids)) {
     if (valor && !/^\d{17,20}$/.test(valor)) {
       erros.push(`${nome} inválida: use apenas os números do ID (sem aspas, espaços ou #).`);
+    }
+  }
+
+  for (const idCanal of IDS_CANAIS_INFO) {
+    if (!/^\d{17,20}$/.test(idCanal)) {
+      erros.push(`IDS_CANAIS_INFO contém um ID inválido: "${idCanal}". Use IDs separados por vírgula.`);
     }
   }
 
@@ -382,8 +396,9 @@ let totalExecucoesGlobais = db.totalExecucoesGlobais || 0;
 let modoManutencao = Boolean(db.manutencao);
 let motivoManutencao = db.motivoManutencao || 'Sistema em manutenção temporária.';
 
+// CORRIGIDO: antes chamava a si mesma (recursão infinita / estouro de pilha)
 function registrarVenda(registro) {
-  registrarVenda(registro);
+  historicoVendas.push(registro);
   if (historicoVendas.length > 5000) {
     historicoVendas.splice(0, historicoVendas.length - 5000);
   }
@@ -1496,6 +1511,11 @@ async function verificarConfiguracao() {
   if (!Number.isFinite(CREATOR_ROBLOX_ID)) {
     avisos.push('CREATOR_ROBLOX_ID não definida: recursos exclusivos do criador no Roblox estão desativados.');
   }
+  if (IDS_CANAIS_INFO.length === 0 && !ID_CARGO_MEMBRO) {
+    avisos.push(
+      'IDS_CANAIS_INFO e ID_CARGO_MEMBRO não definidos: a IA só enxerga canais visíveis ao @everyone e, se ele não vê nada, não encontra preços/regras.'
+    );
+  }
 
   const guild = await getGuild();
 
@@ -1548,6 +1568,15 @@ async function verificarConfiguracao() {
         }
       ];
 
+      // Canais de informação que a IA consulta: o bot precisa ver e ler o histórico
+      for (const idInfo of IDS_CANAIS_INFO) {
+        canais.push({
+          nome: `Canal de informação (${idInfo})`,
+          id: idInfo,
+          perms: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]
+        });
+      }
+
       for (const item of canais) {
         if (!item.id) continue;
 
@@ -1572,6 +1601,9 @@ async function verificarConfiguracao() {
       }
       if (ID_CARGO_CLIENTE && !guild.roles.cache.has(ID_CARGO_CLIENTE)) {
         problemas.push(`Cargo de cliente (${ID_CARGO_CLIENTE}) não existe neste servidor.`);
+      }
+      if (ID_CARGO_MEMBRO && !guild.roles.cache.has(ID_CARGO_MEMBRO)) {
+        problemas.push(`Cargo de membro (${ID_CARGO_MEMBRO}) não existe neste servidor.`);
       }
     }
   }
@@ -2439,6 +2471,17 @@ client.once('ready', async () => {
     logErro('PAINEL_STATUS', 'Erro ao iniciar painel de status:', err)
   );
 
+  // NOVO: esquenta o cache de canais de informação para a primeira pergunta da IA não estourar o timeout
+  try {
+    const guildAquecer = await getGuild();
+    if (guildAquecer) {
+      const lidas = await obterMensagensCanaisAbertosCache(guildAquecer);
+      logConsole('RD4X AI', `Cache de canais de informação aquecido (${lidas.length} mensagem(ns)).`);
+    }
+  } catch (erroCache) {
+    logErro('RD4X AI', 'Falha ao aquecer o cache de canais de informação:', erroCache);
+  }
+
   try {
     if (DISCORD_CLIENT_ID && GUILD_ID) {
       const rest = new REST({ version: '10' }).setToken(process.env.DISCORD_TOKEN);
@@ -2492,183 +2535,184 @@ client.once('ready', async () => {
   if (!loopsBackgroundIniciados) {
     loopsBackgroundIniciados = true;
     let i = 0;
+
     setInterval(() => {
-    const lista = [
-      { name: modoManutencao ? '🔧 Em Manutenção' : 'RD4X Hub | Tickets 🎫', type: 0 },
-      { name: `${usuariosLiberados.size} Clientes VIP 💎`, type: 3 },
-      { name: `${totalExecucoesGlobais} Execuções 🎮`, type: 0 },
-      { name: '!ajuda | Suporte 🎫', type: 2 }
-    ];
+      const lista = [
+        { name: modoManutencao ? '🔧 Em Manutenção' : 'RD4X Hub | Tickets 🎫', type: 0 },
+        { name: `${usuariosLiberados.size} Clientes VIP 💎`, type: 3 },
+        { name: `${totalExecucoesGlobais} Execuções 🎮`, type: 0 },
+        { name: '!ajuda | Suporte 🎫', type: 2 }
+      ];
 
-    client.user.setActivity(lista[i].name, { type: lista[i].type });
-    i = (i + 1) % lista.length;
-  }, 15000);
+      client.user.setActivity(lista[i].name, { type: lista[i].type });
+      i = (i + 1) % lista.length;
+    }, 15000);
 
-  setInterval(async () => {
-    const agora = Date.now();
-    let alterou = false;
+    setInterval(async () => {
+      const agora = Date.now();
+      let alterou = false;
 
-    for (const [nick, dados] of usuariosLiberados.entries()) {
-      if (dados.expiraEm && dados.expiraEm !== 'perm') {
-        const restante = Number(dados.expiraEm) - agora;
+      for (const [nick, dados] of usuariosLiberados.entries()) {
+        if (dados.expiraEm && dados.expiraEm !== 'perm') {
+          const restante = Number(dados.expiraEm) - agora;
 
-        if (restante > 0 && restante <= 43200000 && !dados.avisadoExpiracao12h) {
-          dados.avisadoExpiracao12h = true;
-          alterou = true;
+          if (restante > 0 && restante <= 43200000 && !dados.avisadoExpiracao12h) {
+            dados.avisadoExpiracao12h = true;
+            alterou = true;
 
-          if (dados.discordId) {
-            const user = await client.users.fetch(dados.discordId).catch(() => null);
-            if (user) {
-              await user
-                .send(
-                  `🚨 **Último Aviso de Expiração (12h) — RD4X Hub**\n\n` +
-                  `Seu acesso VIP para **${nick}** expira em menos de **12 horas**!\n` +
-                  `🎁 Renove antes do vencimento e ganhe **+2 dias de bônus** automaticamente.`
-                )
-                .catch(() => {});
-            }
-          }
-        }
-
-        if (restante > 0 && restante <= 172800000 && !dados.avisadoExpiracao) {
-          dados.avisadoExpiracao = true;
-          alterou = true;
-
-          if (dados.discordId) {
-            const user = await client.users.fetch(dados.discordId).catch(() => null);
-            if (user) {
-              await user
-                .send(
-                  `⚠️ **Aviso de Expiração — RD4X Hub**\n\n` +
-                  `Seu painel VIP para **${nick}** expira em menos de 48 horas. ` +
-                  `Abra um ticket para renovar.`
-                )
-                .catch(() => {});
-            }
-          }
-
-          await enviarLogDiscord({
-            titulo: '⏳ Aviso de Expiração Enviado (48h)',
-            description: `O cliente **${nick}** (${dados.discordId ? `<@${dados.discordId}>` : 'Sem Discord'}) foi notificado.`,
-            cor: 0xf1c40f
-          });
-        }
-
-        if (restante <= 0) {
-          const guild = await getGuild();
-
-          if (guild && dados.discordId && ID_CARGO_CLIENTE) {
-            const member = await guild.members.fetch(dados.discordId).catch(() => null);
-            if (member) {
-              await member.roles.remove(ID_CARGO_CLIENTE).catch(() => {});
-            }
-          }
-
-          usuariosLiberados.delete(nick);
-          alterou = true;
-          audit('SYSTEM', 'expiration', nick);
-
-          await enviarLogDiscord({
-            titulo: '⌛ Plano VIP Expirado e Removido',
-            cor: 0xe74c3c,
-            campos: [
-              { name: '👤 Nick Roblox', value: `\`${nick}\``, inline: true },
-              {
-                name: '🆔 Discord',
-                value: dados.discordId ? `<@${dados.discordId}>` : '`Não vinculado`',
-                inline: true
+            if (dados.discordId) {
+              const user = await client.users.fetch(dados.discordId).catch(() => null);
+              if (user) {
+                await user
+                  .send(
+                    `🚨 **Último Aviso de Expiração (12h) — RD4X Hub**\n\n` +
+                    `Seu acesso VIP para **${nick}** expira em menos de **12 horas**!\n` +
+                    `🎁 Renove antes do vencimento e ganhe **+2 dias de bônus** automaticamente.`
+                  )
+                  .catch(() => {});
               }
-            ]
-          });
-        }
-      }
-    }
+            }
+          }
 
-    if (alterou) syncDB();
-  }, 60000);
+          if (restante > 0 && restante <= 172800000 && !dados.avisadoExpiracao) {
+            dados.avisadoExpiracao = true;
+            alterou = true;
 
-  setInterval(async () => {
-    if (iaTicketDisponivel()) return;
+            if (dados.discordId) {
+              const user = await client.users.fetch(dados.discordId).catch(() => null);
+              if (user) {
+                await user
+                  .send(
+                    `⚠️ **Aviso de Expiração — RD4X Hub**\n\n` +
+                    `Seu painel VIP para **${nick}** expira em menos de 48 horas. ` +
+                    `Abra um ticket para renovar.`
+                  )
+                  .catch(() => {});
+              }
+            }
 
-    const agora = Date.now();
-    let alterou = false;
+            await enviarLogDiscord({
+              titulo: '⏳ Aviso de Expiração Enviado (48h)',
+              description: `O cliente **${nick}** (${dados.discordId ? `<@${dados.discordId}>` : 'Sem Discord'}) foi notificado.`,
+              cor: 0xf1c40f
+            });
+          }
 
-    for (const [idCanal, dados] of ticketsAtivos.entries()) {
-      if (
-        dados.ultimoContato &&
-        agora - dados.ultimoContato >= 57600000 &&
-        !dados.avisoInatividade
-      ) {
-        dados.avisoInatividade = true;
-        dados.avisoInatividadeEm = agora;
-        alterou = true;
+          if (restante <= 0) {
+            const guild = await getGuild();
 
-        const canal = client.channels.cache.get(idCanal);
-        if (canal) {
-          const complementoAviso =
-            TICKET_AUTOFECHAR && dados.pagamento !== 'comprovante_recebido'
-              ? `Ele será encerrado automaticamente em ${TICKET_AUTOFECHAR_HORAS}h caso não haja novas mensagens.`
-              : 'Ele poderá ser encerrado em breve.';
+            if (guild && dados.discordId && ID_CARGO_CLIENTE) {
+              const member = await guild.members.fetch(dados.discordId).catch(() => null);
+              if (member) {
+                await member.roles.remove(ID_CARGO_CLIENTE).catch(() => {});
+              }
+            }
 
-          await canal
-            .send(
-              `**Aviso de Inatividade:** este ticket está sem respostas há 16 horas. ${complementoAviso}`
-            )
-            .catch(() => {});
+            usuariosLiberados.delete(nick);
+            alterou = true;
+            audit('SYSTEM', 'expiration', nick);
 
-          await registrarLogTicket(
-            canal.guild,
-            idCanal,
-            canal.name,
-            dados.userId ? `<@${dados.userId}>` : 'Cliente',
-            '⏱️ Aviso automático de inatividade (16h) enviado no ticket.',
-            0xf1c40f
-          );
-        }
-      }
-    }
-
-    if (TICKET_AUTOFECHAR) {
-      for (const [idCanal, dados] of [...ticketsAtivos.entries()]) {
-        if (
-          !dados.avisoInatividade ||
-          !dados.avisoInatividadeEm ||
-          dados.autoFecharDesativado ||
-          dados.status === 'closed' ||
-          ticketsFechando.has(idCanal)
-        ) {
-          continue;
-        }
-
-        if (dados.pagamento === 'comprovante_recebido') continue;
-
-        if (agora - Number(dados.avisoInatividadeEm) < TICKET_AUTOFECHAR_HORAS * 3600000) continue;
-
-        const canal =
-          client.channels.cache.get(idCanal) ||
-          (await client.channels.fetch(idCanal).catch(() => null));
-        if (!canal) continue;
-
-        const resultado = await fecharTicket(canal, {
-          fechadoPorTag: 'Sistema (inatividade)',
-          automatico: true,
-          motivo: `Sem resposta por mais de ${16 + TICKET_AUTOFECHAR_HORAS}h.`
-        });
-
-        if (!resultado.ok) {
-          dados.autoFecharFalhas = Number(dados.autoFecharFalhas || 0) + 1;
-          alterou = true;
-
-          if (dados.autoFecharFalhas >= 3) {
-            dados.autoFecharDesativado = true;
-            incident('ticket_autoclose_failed', 'medium', { canal: idCanal, erro: resultado.erro });
+            await enviarLogDiscord({
+              titulo: '⌛ Plano VIP Expirado e Removido',
+              cor: 0xe74c3c,
+              campos: [
+                { name: '👤 Nick Roblox', value: `\`${nick}\``, inline: true },
+                {
+                  name: '🆔 Discord',
+                  value: dados.discordId ? `<@${dados.discordId}>` : '`Não vinculado`',
+                  inline: true
+                }
+              ]
+            });
           }
         }
       }
-    }
 
-    if (alterou) syncDB();
-  }, 300000);
+      if (alterou) syncDB();
+    }, 60000);
+
+    setInterval(async () => {
+      if (iaTicketDisponivel()) return;
+
+      const agora = Date.now();
+      let alterou = false;
+
+      for (const [idCanal, dados] of ticketsAtivos.entries()) {
+        if (
+          dados.ultimoContato &&
+          agora - dados.ultimoContato >= 57600000 &&
+          !dados.avisoInatividade
+        ) {
+          dados.avisoInatividade = true;
+          dados.avisoInatividadeEm = agora;
+          alterou = true;
+
+          const canal = client.channels.cache.get(idCanal);
+          if (canal) {
+            const complementoAviso =
+              TICKET_AUTOFECHAR && dados.pagamento !== 'comprovante_recebido'
+                ? `Ele será encerrado automaticamente em ${TICKET_AUTOFECHAR_HORAS}h caso não haja novas mensagens.`
+                : 'Ele poderá ser encerrado em breve.';
+
+            await canal
+              .send(
+                `**Aviso de Inatividade:** este ticket está sem respostas há 16 horas. ${complementoAviso}`
+              )
+              .catch(() => {});
+
+            await registrarLogTicket(
+              canal.guild,
+              idCanal,
+              canal.name,
+              dados.userId ? `<@${dados.userId}>` : 'Cliente',
+              '⏱️ Aviso automático de inatividade (16h) enviado no ticket.',
+              0xf1c40f
+            );
+          }
+        }
+      }
+
+      if (TICKET_AUTOFECHAR) {
+        for (const [idCanal, dados] of [...ticketsAtivos.entries()]) {
+          if (
+            !dados.avisoInatividade ||
+            !dados.avisoInatividadeEm ||
+            dados.autoFecharDesativado ||
+            dados.status === 'closed' ||
+            ticketsFechando.has(idCanal)
+          ) {
+            continue;
+          }
+
+          if (dados.pagamento === 'comprovante_recebido') continue;
+
+          if (agora - Number(dados.avisoInatividadeEm) < TICKET_AUTOFECHAR_HORAS * 3600000) continue;
+
+          const canal =
+            client.channels.cache.get(idCanal) ||
+            (await client.channels.fetch(idCanal).catch(() => null));
+          if (!canal) continue;
+
+          const resultado = await fecharTicket(canal, {
+            fechadoPorTag: 'Sistema (inatividade)',
+            automatico: true,
+            motivo: `Sem resposta por mais de ${16 + TICKET_AUTOFECHAR_HORAS}h.`
+          });
+
+          if (!resultado.ok) {
+            dados.autoFecharFalhas = Number(dados.autoFecharFalhas || 0) + 1;
+            alterou = true;
+
+            if (dados.autoFecharFalhas >= 3) {
+              dados.autoFecharDesativado = true;
+              incident('ticket_autoclose_failed', 'medium', { canal: idCanal, erro: resultado.erro });
+            }
+          }
+        }
+      }
+
+      if (alterou) syncDB();
+    }, 300000);
   }
 });
 
@@ -3164,6 +3208,49 @@ const cacheCanaisAbertos = {
   mensagens: []
 };
 
+function normalizarTextoBusca(txt) {
+  return String(txt || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+// Resolve quais canais a IA pode ler:
+// 1) Se IDS_CANAIS_INFO estiver definida, usa SOMENTE esses canais (recomendado).
+// 2) Senão, usa os canais que o cargo Membro (ou @everyone, se não houver cargo Membro) consegue ver.
+async function resolverCanaisInformacao(guild) {
+  const tiposTexto = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+
+  if (IDS_CANAIS_INFO.length > 0) {
+    const canais = [];
+    for (const id of IDS_CANAIS_INFO) {
+      const canal =
+        guild.channels.cache.get(id) ||
+        (await guild.channels.fetch(id).catch(() => null));
+      if (canal && tiposTexto.includes(canal.type)) canais.push(canal);
+    }
+    return canais;
+  }
+
+  const cargoReferencia =
+    (ID_CARGO_MEMBRO && guild.roles.cache.get(ID_CARGO_MEMBRO)) || guild.roles.everyone;
+
+  return [...guild.channels.cache.values()]
+    .filter(c => {
+      if (!c || !tiposTexto.includes(c.type)) return false;
+      if (String(c.name || '').startsWith('ticket-')) return false;
+      if ([ID_CANAL_LOGS, ID_CANAL_LOGS_ARCLO, ID_CANAL_STATUS].includes(c.id)) return false;
+
+      const perms = c.permissionsFor(cargoReferencia);
+      return Boolean(
+        perms?.has(PermissionFlagsBits.ViewChannel) &&
+        perms?.has(PermissionFlagsBits.ReadMessageHistory)
+      );
+    })
+    .sort((a, b) => a.rawPosition - b.rawPosition)
+    .slice(0, 30);
+}
+
 async function obterMensagensCanaisAbertosCache(guild) {
   const agora = Date.now();
   if (
@@ -3174,25 +3261,15 @@ async function obterMensagensCanaisAbertosCache(guild) {
     return cacheCanaisAbertos.mensagens;
   }
 
-  const everyoneRole = guild.roles.everyone;
-  const canaisAbertos = guild.channels.cache.filter(c => {
-    if (!c || !c.isTextBased() || c.isThread()) return false;
-    if (String(c.name || '').startsWith('ticket-')) return false;
-    if ([ID_CANAL_LOGS, ID_CANAL_LOGS_ARCLO].includes(c.id)) return false;
-
-    const perms = c.permissionsFor(everyoneRole);
-    return Boolean(
-      perms?.has(PermissionFlagsBits.ViewChannel) &&
-      perms?.has(PermissionFlagsBits.ReadMessageHistory)
-    );
-  });
-
-  const listaCanais = [...canaisAbertos.values()].slice(0, 12);
+  const listaCanais = await resolverCanaisInformacao(guild);
   const coletadas = [];
 
   await Promise.all(
     listaCanais.map(async canal => {
-      const msgs = await canal.messages.fetch({ limit: 20 }).catch(() => null);
+      const msgs = await canal.messages.fetch({ limit: 50 }).catch(erro => {
+        logErro('RD4X AI', `Não consegui ler o canal #${canal.name} (${canal.id}). O bot tem Ver Canal e Ler Histórico?`, erro?.message);
+        return null;
+      });
       if (!msgs) return;
 
       for (const m of msgs.values()) {
@@ -3209,25 +3286,42 @@ async function obterMensagensCanaisAbertosCache(guild) {
         const textoCompleto = partes.join(' | ').trim();
         if (!textoCompleto) continue;
 
-        const normalizado = textoCompleto
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '');
-
         coletadas.push({
           canal: canal.name,
-          normalizado,
-          trecho: textoCompleto.slice(0, 450)
+          canalId: canal.id,
+          nomeNormalizado: normalizarTextoBusca(canal.name),
+          normalizado: normalizarTextoBusca(textoCompleto),
+          trecho: textoCompleto.slice(0, 1200)
         });
       }
     })
   );
 
-  cacheCanaisAbertos.guildId = guild.id;
-  cacheCanaisAbertos.expiraEm = agora + 120 * 1000;
-  cacheCanaisAbertos.mensagens = coletadas;
+  // Só guarda em cache quando encontrou algo (evita travar um resultado vazio por 2 minutos)
+  if (coletadas.length > 0) {
+    cacheCanaisAbertos.guildId = guild.id;
+    cacheCanaisAbertos.expiraEm = agora + 120 * 1000;
+    cacheCanaisAbertos.mensagens = coletadas;
+  }
+
   return coletadas;
 }
+
+const SINONIMOS_BUSCA = {
+  preco: ['valor', 'valores', 'plano', 'planos', 'r$', 'pix'],
+  precos: ['valor', 'valores', 'plano', 'planos', 'r$', 'pix'],
+  valor: ['preco', 'precos', 'plano', 'planos', 'r$'],
+  valores: ['preco', 'precos', 'plano', 'planos', 'r$'],
+  custa: ['preco', 'valor', 'valores', 'plano', 'planos', 'r$'],
+  quanto: ['preco', 'valor', 'valores', 'plano', 'planos', 'r$'],
+  comprar: ['compra', 'plano', 'planos', 'preco', 'valores', 'pix'],
+  compra: ['comprar', 'plano', 'planos', 'preco', 'valores', 'pix'],
+  plano: ['planos', 'preco', 'valores', 'r$'],
+  planos: ['plano', 'preco', 'valores', 'r$'],
+  regras: ['regra', 'termos'],
+  regra: ['regras', 'termos'],
+  termos: ['regras', 'reembolso']
+};
 
 async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
   if (!guild) return 'Nenhum canal público consultado.';
@@ -3239,15 +3333,18 @@ async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
     'servidor', 'server', 'funciona', 'falar', 'ajuda', 'duvida', 'duvidas'
   ]);
 
-  const termos = String(pergunta || '')
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9\s]/g, ' ')
+  const termosBase = normalizarTextoBusca(pergunta)
+    .replace(/[^a-z0-9\s$]/g, ' ')
     .split(/\s+/)
     .filter(t => t.length >= 3 && !stopWords.has(t));
 
-  if (termos.length === 0) return 'Sem termos específicos para busca em canais.';
+  if (termosBase.length === 0) return 'Sem termos específicos para busca em canais.';
+
+  // Expande com sinônimos (ex.: "preco" também procura "valor", "planos", "r$")
+  const termos = new Set(termosBase);
+  for (const t of termosBase) {
+    for (const sin of SINONIMOS_BUSCA[t] || []) termos.add(sin);
+  }
 
   const baseMensagens = await obterMensagensCanaisAbertosCache(guild);
   const resultados = [];
@@ -3256,11 +3353,14 @@ async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
     let pontos = 0;
     for (const termo of termos) {
       if (item.normalizado.includes(termo)) pontos++;
+      // Canal com nome parecido (ex.: #precos) pesa mais
+      if (item.nomeNormalizado.includes(termo)) pontos += 2;
     }
     if (pontos > 0) {
       resultados.push({
         pontos,
         canal: item.canal,
+        canalId: item.canalId,
         trecho: item.trecho
       });
     }
@@ -3274,7 +3374,7 @@ async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
   }
 
   return melhores
-    .map(r => `[Canal #${r.canal}]: ${r.trecho}`)
+    .map(r => `[Canal: <#${r.canalId}> (#${r.canal})]: ${r.trecho}`)
     .join('\n\n');
 }
 
@@ -3357,7 +3457,7 @@ async function processarTicketRD4XAI(message) {
         message.guild,
         texto || dadosTicket.tipo || 'compras painel admin'
       ),
-      new Promise(resolve => setTimeout(() => resolve('Busca de canais ignorada por tempo limite.'), 2500))
+      new Promise(resolve => setTimeout(() => resolve('Busca de canais ignorada por tempo limite.'), 6000))
     ]);
 
     const msgsRecentes = await message.channel.messages.fetch({ limit: 12 }).catch(() => null);
@@ -3383,6 +3483,8 @@ async function processarTicketRD4XAI(message) {
       `- Você pode explicar como usar os comandos abertos ao público: !suporte, !vip / !meuvip, !vincular, !status, !tempo, !ajuda, /meu-vip, /status-vip e /botinfo.\n` +
       `- Chave PIX oficial para compras quando solicitada: ${CHAVE_PIX || 'consultar equipe'}.\n` +
       `- Quando o usuário perguntar preços, planos, funções ou avisos, use as informações encontradas nos canais abertos do servidor e nos documentos.\n` +
+      `- Ao usar uma informação vinda dos canais, responda com os dados (ex.: valores) e indique de onde veio usando a menção exata do canal no formato <#ID>, copiada dos trechos abaixo (ex.: "Aqui está o canal: <#123456789012345678>"). NUNCA invente IDs de canal e não cite canal que não apareça nos trechos.\n` +
+      `- Se os trechos não trouxerem a informação pedida, NÃO invente valores: avise que vai chamar os administradores e inclua [CHAMAR_ADMIN].\n` +
       `- Se o usuário enviar comprovante, pedir liberação de VIP, reset de HWID, tratar de denúncia/reclamação complexa ou perguntar algo que você não saiba com certeza, NÃO invente: avise que vai chamar os administradores e inclua exatamente a tag [CHAMAR_ADMIN] no final.\n\n` +
       `=== DADOS DO TICKET ===\n` +
       `Categoria: ${dadosTicket.tipo || 'geral'} | Status pagamento: ${dadosTicket.pagamento || 'n/a'}\n\n` +
@@ -3773,15 +3875,17 @@ client.on('messageCreate', async message => {
   }
 
   if (message.author.bot) return;
-    if (
-  ID_CANAL_SUGESTOES &&
-  (
-    message.channel.id === ID_CANAL_SUGESTOES ||
-    message.channel.parentId === ID_CANAL_SUGESTOES
-  )
-) {
-  await processarMensagemRD4XAI(message);
-    }
+
+  if (
+    ID_CANAL_SUGESTOES &&
+    (
+      message.channel.id === ID_CANAL_SUGESTOES ||
+      message.channel.parentId === ID_CANAL_SUGESTOES
+    )
+  ) {
+    await processarMensagemRD4XAI(message);
+  }
+
   if (message.channel.name?.startsWith('ticket-')) {
     const dados = ticketData(message.channel.id, message.author.id);
     dados.ultimoContato = Date.now();
@@ -5417,497 +5521,499 @@ client.on('interactionCreate', async interaction => {
   try {
     if (await tratarInteracaoAvaliacao(interaction)) return;
 
-  if (interaction.isChatInputCommand() && interaction.commandName === 'botinfo') {
-    const uptimeSeg = Math.floor(process.uptime());
-    const horas = Math.floor(uptimeSeg / 3600);
-    const mins = Math.floor((uptimeSeg % 3600) / 60);
+    if (interaction.isChatInputCommand() && interaction.commandName === 'botinfo') {
+      const uptimeSeg = Math.floor(process.uptime());
+      const horas = Math.floor(uptimeSeg / 3600);
+      const mins = Math.floor((uptimeSeg % 3600) / 60);
 
-    return interaction.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle('🤖 RD4X Hub — Status do Sistema')
-          .setColor(0xff0033)
-          .addFields(
-            { name: '💎 Clientes VIP', value: `\`${usuariosLiberados.size}\``, inline: true },
-            { name: '🎮 Execuções', value: `\`${totalExecucoesGlobais}\``, inline: true },
-            { name: '🎫 Tickets Ativos', value: `\`${ticketsAtivos.size}\``, inline: true },
-            { name: '⏱️ Uptime', value: `\`${horas}h ${mins}m\``, inline: true },
-            { name: '📶 Ping', value: `\`${client.ws.ping}ms\``, inline: true },
-            {
-              name: '🔧 Manutenção',
-              value: modoManutencao ? '`Ativada`' : '`Normal`',
-              inline: true
-            }
-          )
-          .setTimestamp()
-      ],
-      ephemeral: true
-    });
-  }
-
-  if (interaction.isChatInputCommand() && interaction.commandName === 'meu-vip') {
-    const vinculados = buscarUsuarioVipPorDiscord(interaction.user.id);
-    if (vinculados.length === 0) {
       return interaction.reply({
-        content:
-          '💎 Você ainda não possui um VIP vinculado ao seu Discord.\n' +
-          'Use `!vincular [seu_nick_roblox]` se já adquiriu seu acesso.',
+        embeds: [
+          new EmbedBuilder()
+            .setTitle('🤖 RD4X Hub — Status do Sistema')
+            .setColor(0xff0033)
+            .addFields(
+              { name: '💎 Clientes VIP', value: `\`${usuariosLiberados.size}\``, inline: true },
+              { name: '🎮 Execuções', value: `\`${totalExecucoesGlobais}\``, inline: true },
+              { name: '🎫 Tickets Ativos', value: `\`${ticketsAtivos.size}\``, inline: true },
+              { name: '⏱️ Uptime', value: `\`${horas}h ${mins}m\``, inline: true },
+              { name: '📶 Ping', value: `\`${client.ws.ping}ms\``, inline: true },
+              {
+                name: '🔧 Manutenção',
+                value: modoManutencao ? '`Ativada`' : '`Normal`',
+                inline: true
+              }
+            )
+            .setTimestamp()
+        ],
         ephemeral: true
       });
     }
 
-    const { chave: nickReal, dados } = vinculados[0];
-    const embedVip = construirCardVipCliente(nickReal, dados);
-    const rowVip = new ActionRowBuilder().addComponents(
-      new ButtonBuilder()
-        .setCustomId(`vip_renovar_rapido:${nickReal}`)
-        .setLabel('Renovar (+2d Bônus)')
-        .setEmoji('💎')
-        .setStyle(ButtonStyle.Secondary)
-    );
+    if (interaction.isChatInputCommand() && interaction.commandName === 'meu-vip') {
+      const vinculados = buscarUsuarioVipPorDiscord(interaction.user.id);
+      if (vinculados.length === 0) {
+        return interaction.reply({
+          content:
+            '💎 Você ainda não possui um VIP vinculado ao seu Discord.\n' +
+            'Use `!vincular [seu_nick_roblox]` se já adquiriu seu acesso.',
+          ephemeral: true
+        });
+      }
 
-    return interaction.reply({
-      embeds: [embedVip],
-      components: [rowVip],
-      ephemeral: true
-    });
-  }
+      const { chave: nickReal, dados } = vinculados[0];
+      const embedVip = construirCardVipCliente(nickReal, dados);
+      const rowVip = new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId(`vip_renovar_rapido:${nickReal}`)
+          .setLabel('Renovar (+2d Bônus)')
+          .setEmoji('💎')
+          .setStyle(ButtonStyle.Secondary)
+      );
 
-  if (interaction.isButton() && interaction.customId.startsWith('vip_')) {
-    const [acaoVip, nickAlvo] = interaction.customId.split(':');
-    const achado = buscarUsuarioVip(nickAlvo);
-
-    if (!achado) {
       return interaction.reply({
-        content: '❌ Registro VIP não encontrado ou já expirado.',
+        embeds: [embedVip],
+        components: [rowVip],
         ephemeral: true
       });
     }
 
-    const { chave: nickReal, dados } = achado;
-    const donoDoVip = String(dados.discordId || '') === String(interaction.user.id);
-    const staff = isAdmin(interaction.member, interaction.user.id);
+    if (interaction.isButton() && interaction.customId.startsWith('vip_')) {
+      const [acaoVip, nickAlvo] = interaction.customId.split(':');
+      const achado = buscarUsuarioVip(nickAlvo);
 
-    if (!donoDoVip && !staff) {
-      return interaction.reply({
-        content: '❌ Apenas o titular deste VIP pode visualizar esta opção.',
-        ephemeral: true
-      });
+      if (!achado) {
+        return interaction.reply({
+          content: '❌ Registro VIP não encontrado ou já expirado.',
+          ephemeral: true
+        });
+      }
+
+      const { chave: nickReal, dados } = achado;
+      const donoDoVip = String(dados.discordId || '') === String(interaction.user.id);
+      const staff = isAdmin(interaction.member, interaction.user.id);
+
+      if (!donoDoVip && !staff) {
+        return interaction.reply({
+          content: '❌ Apenas o titular deste VIP pode visualizar esta opção.',
+          ephemeral: true
+        });
+      }
+
+      if (acaoVip === 'vip_renovar_rapido') {
+        const validadeAtual =
+          dados.expiraEm === 'perm'
+            ? 'Permanente'
+            : formatarDuracaoMs(Number(dados.expiraEm) - Date.now());
+
+        return interaction.reply({
+          content:
+            `💎 **Renovação VIP — ${nickReal}**\n\n` +
+            `• **Tempo restante atual:** ${validadeAtual}\n` +
+            `• **Chave PIX:** \`${CHAVE_PIX}\`\n` +
+            `• **Vantagem:** Renovando antes de expirar, você ganha **+2 dias de bônus** automaticamente!\n\n` +
+            `Abra um ticket em **Sistema de Compras** e envie o comprovante informando seu nick \`${nickReal}\`.`,
+          ephemeral: true
+        });
+      }
     }
 
-    if (acaoVip === 'vip_renovar_rapido') {
-      const validadeAtual =
-        dados.expiraEm === 'perm'
-          ? 'Permanente'
+    if (interaction.isChatInputCommand() && interaction.commandName === 'status-vip') {
+      const nick = interaction.options.getString('nick', true).trim();
+      const achado = buscarUsuarioVip(nick);
+
+      if (!achado && nick !== ID_DONO) {
+        return interaction.reply({
+          content: `🔴 **${nick}** não possui painel VIP ativo.`,
+          ephemeral: true
+        });
+      }
+
+      const nickReal = achado ? achado.chave : nick;
+      const dados = achado?.dados;
+      const tempo =
+        nick === ID_DONO || dados?.expiraEm === 'perm'
+          ? '♾️ Permanente'
           : formatarDuracaoMs(Number(dados.expiraEm) - Date.now());
 
       return interaction.reply({
-        content:
-          `💎 **Renovação VIP — ${nickReal}**\n\n` +
-          `• **Tempo restante atual:** ${validadeAtual}\n` +
-          `• **Chave PIX:** \`${CHAVE_PIX}\`\n` +
-          `• **Vantagem:** Renovando antes de expirar, você ganha **+2 dias de bônus** automaticamente!\n\n` +
-          `Abra um ticket em **Sistema de Compras** e envie o comprovante informando seu nick \`${nickReal}\`.`,
-        ephemeral: true
-      });
-    }
-  }
-
-  if (interaction.isChatInputCommand() && interaction.commandName === 'status-vip') {
-    const nick = interaction.options.getString('nick', true).trim();
-    const achado = buscarUsuarioVip(nick);
-
-    if (!achado && nick !== ID_DONO) {
-      return interaction.reply({
-        content: `🔴 **${nick}** não possui painel VIP ativo.`,
+        content: `🟢 **${nickReal}** possui painel **VIP** ativo!\n⏳ Tempo restante: **${tempo}**`,
         ephemeral: true
       });
     }
 
-    const nickReal = achado ? achado.chave : nick;
-    const dados = achado?.dados;
-    const tempo =
-      nick === ID_DONO || dados?.expiraEm === 'perm'
-        ? '♾️ Permanente'
-        : formatarDuracaoMs(Number(dados.expiraEm) - Date.now());
-
-    return interaction.reply({
-      content: `🟢 **${nickReal}** possui painel **VIP** ativo!\n⏳ Tempo restante: **${tempo}**`,
-      ephemeral: true
-    });
-  }
-
-  if (interaction.isChatInputCommand() && interaction.commandName === 'check-player') {
-    if (!isAdmin(interaction.member, interaction.user.id)) {
-      return interaction.reply({
-        content: '❌ Apenas administradores podem usar este comando.',
-        ephemeral: true
-      });
-    }
-
-    await interaction.deferReply({ ephemeral: true });
-    const nick = interaction.options.getString('nick', true).trim();
-    const embedCheck = await construirEmbedCheck(nick);
-
-    if (!embedCheck) {
-      return interaction.editReply(`❌ Nenhum player encontrado para **${nick}**.`);
-    }
-
-    return interaction.editReply({ embeds: [embedCheck] });
-  }
-
-  if (interaction.isChatInputCommand() && interaction.commandName === 'convite') {
-    try {
+    if (interaction.isChatInputCommand() && interaction.commandName === 'check-player') {
       if (!isAdmin(interaction.member, interaction.user.id)) {
         return interaction.reply({
-          content: '❌ Apenas administradores podem gerar convites.',
+          content: '❌ Apenas administradores podem usar este comando.',
           ephemeral: true
         });
       }
 
       await interaction.deferReply({ ephemeral: true });
+      const nick = interaction.options.getString('nick', true).trim();
+      const embedCheck = await construirEmbedCheck(nick);
 
-      const guild = interaction.guild;
-      if (!guild) {
-        return interaction.editReply('❌ Este comando só pode ser usado dentro de um servidor.');
+      if (!embedCheck) {
+        return interaction.editReply(`❌ Nenhum player encontrado para **${nick}**.`);
       }
 
-      const canais = await guild.channels.fetch();
-      const canal =
-        guild.systemChannel &&
-        guild.systemChannel
-          .permissionsFor(client.user)
-          ?.has(PermissionFlagsBits.CreateInstantInvite)
-          ? guild.systemChannel
-          : canais.find(
-              c =>
-                c &&
-                c.type === ChannelType.GuildText &&
-                c.permissionsFor(client.user)?.has(PermissionFlagsBits.CreateInstantInvite)
-            );
-
-      if (!canal) {
-        return interaction.editReply(
-          '❌ Não encontrei um canal onde o RD4X possa criar convites.'
-        );
-      }
-
-      const invite = await canal.createInvite({
-        maxAge: 0,
-        maxUses: 0,
-        temporary: false,
-        unique: true,
-        reason: 'Convite permanente gerado pelo RD4X'
-      });
-
-      audit(interaction.user.tag, 'permanent_invite_created', guild.id, {
-        inviteCode: invite.code,
-        channelId: canal.id
-      });
-
-      await enviarLogDiscord({
-        titulo: '🔗 Convite Permanente Gerado',
-        cor: 0x3498db,
-        campos: [
-          { name: '🛡️ Criado por', value: `${interaction.user}`, inline: true },
-          { name: '💬 Canal', value: `${canal}`, inline: true },
-          { name: '🔑 Código', value: `\`${invite.code}\``, inline: true }
-        ]
-      });
-
-      return interaction.editReply({
-        content:
-          '🔗 **Convite permanente do RD4X Team**\n\n' +
-          `https://discord.gg/${invite.code}\n\n` +
-          '♾️ **Validade:** Permanente\n' +
-          '👥 **Limite de usos:** Ilimitado\n' +
-          '🤖 **Criado por:** RD4X'
-      });
-    } catch (error) {
-      logErro('CONVITE', 'Erro ao gerar convite:', error);
-      if (interaction.deferred || interaction.replied) {
-        return interaction.editReply('❌ Erro ao gerar o convite permanente.');
-      }
-      return interaction.reply({
-        content: '❌ Erro ao gerar o convite permanente.',
-        ephemeral: true
-      });
+      return interaction.editReply({ embeds: [embedCheck] });
     }
-  }
 
-  if (interaction.isButton() && interaction.customId === 'rd4x_gerar_senha') {
-    try {
-      await interaction.deferReply({ ephemeral: true });
-
-      const discordId = String(interaction.user.id);
-      const username = interaction.user.globalName || interaction.user.username || null;
-
-      if (!db.productKeys || typeof db.productKeys !== 'object') {
-        db.productKeys = {};
-      }
-
-      let productKey = null;
-      let productKeyHash = null;
-
-      for (let attempt = 0; attempt < 10; attempt++) {
-        const candidate = generateProductKey();
-        const candidateHash = hashProductKey(candidate);
-
-        if (!db.productKeys[candidateHash]) {
-          productKey = candidate;
-          productKeyHash = candidateHash;
-          break;
-        }
-      }
-
-      if (!productKey || !productKeyHash) {
-        logErro('PRODUCT_KEY', 'Não foi possível gerar uma Key única.');
-        return interaction.editReply({
-          content: '❌ Não foi possível gerar sua Key agora. Tente novamente.'
-        });
-      }
-
-      const agora = Date.now();
-
-      db.productKeys[productKeyHash] = {
-        discordId,
-        username,
-        createdAt: agora,
-        redeemedAt: null,
-        expiresAt: agora + 5 * 60 * 1000,
-        sessionExpiresAt: null,
-        status: 'active',
-        hwid: null
-      };
-
-      saveDB(true);
-
-      const registered = db.productKeys[productKeyHash];
-      if (!registered || String(registered.discordId) !== discordId) {
-        logErro('PRODUCT_KEY', 'Falha ao confirmar registro da Key.');
-        delete db.productKeys[productKeyHash];
-        saveDB(true);
-
-        return interaction.editReply({
-          content: '❌ Ocorreu um erro ao registrar sua Key. Tente novamente.'
-        });
-      }
-
-      audit(discordId, 'product_key_generated', discordId, {
-        username,
-        keyHash: productKeyHash,
-        expiresAt: registered.expiresAt
-      });
-
-      await enviarLogDiscord({
-        titulo: '🔑 Nova Product Key Gerada',
-        cor: 0x2ecc71,
-        campos: [
-          { name: '👤 Usuário', value: `<@${discordId}> (\`${username || discordId}\`)`, inline: true },
-          { name: '⏳ Expira em', value: '`5 minutos` (se não resgatada)', inline: true }
-        ]
-      });
-
+    if (interaction.isChatInputCommand() && interaction.commandName === 'convite') {
       try {
-        return await interaction.editReply({
-          content:
-            `🔑 **Sua RD4X Key foi gerada!**\n\n` +
-            `\`${productKey}\`\n\n` +
-            `⏳ Ela expira em **5 minutos** se não for utilizada.\n` +
-            `📋 Copie a Key e cole no sistema de verificação.\n\n` +
-            `⚠️ Não compartilhe esta Key com ninguém.`
-        });
-      } catch (replyError) {
-        if (replyError?.code === 10062) {
-          logErro('PRODUCT_KEY', 'Interação expirada (10062). A Key já foi registrada.');
-          return null;
+        if (!isAdmin(interaction.member, interaction.user.id)) {
+          return interaction.reply({
+            content: '❌ Apenas administradores podem gerar convites.',
+            ephemeral: true
+          });
         }
-        throw replyError;
-      }
-    } catch (error) {
-      logErro('PRODUCT_KEY', 'Erro ao gerar Key:', error);
-      if (error?.code === 10062 || error?.code === 40060) return null;
 
-      if (interaction.isRepliable()) {
-        try {
-          return await interaction.editReply({
+        await interaction.deferReply({ ephemeral: true });
+
+        const guild = interaction.guild;
+        if (!guild) {
+          return interaction.editReply('❌ Este comando só pode ser usado dentro de um servidor.');
+        }
+
+        const canais = await guild.channels.fetch();
+        const canal =
+          guild.systemChannel &&
+          guild.systemChannel
+            .permissionsFor(client.user)
+            ?.has(PermissionFlagsBits.CreateInstantInvite)
+            ? guild.systemChannel
+            : canais.find(
+                c =>
+                  c &&
+                  c.type === ChannelType.GuildText &&
+                  c.permissionsFor(client.user)?.has(PermissionFlagsBits.CreateInstantInvite)
+              );
+
+        if (!canal) {
+          return interaction.editReply(
+            '❌ Não encontrei um canal onde o RD4X possa criar convites.'
+          );
+        }
+
+        const invite = await canal.createInvite({
+          maxAge: 0,
+          maxUses: 0,
+          temporary: false,
+          unique: true,
+          reason: 'Convite permanente gerado pelo RD4X'
+        });
+
+        audit(interaction.user.tag, 'permanent_invite_created', guild.id, {
+          inviteCode: invite.code,
+          channelId: canal.id
+        });
+
+        await enviarLogDiscord({
+          titulo: '🔗 Convite Permanente Gerado',
+          cor: 0x3498db,
+          campos: [
+            { name: '🛡️ Criado por', value: `${interaction.user}`, inline: true },
+            { name: '💬 Canal', value: `${canal}`, inline: true },
+            { name: '🔑 Código', value: `\`${invite.code}\``, inline: true }
+          ]
+        });
+
+        return interaction.editReply({
+          content:
+            '🔗 **Convite permanente do RD4X Team**\n\n' +
+            `https://discord.gg/${invite.code}\n\n` +
+            '♾️ **Validade:** Permanente\n' +
+            '👥 **Limite de usos:** Ilimitado\n' +
+            '🤖 **Criado por:** RD4X'
+        });
+      } catch (error) {
+        logErro('CONVITE', 'Erro ao gerar convite:', error);
+        if (interaction.deferred || interaction.replied) {
+          return interaction.editReply('❌ Erro ao gerar o convite permanente.');
+        }
+        return interaction.reply({
+          content: '❌ Erro ao gerar o convite permanente.',
+          ephemeral: true
+        });
+      }
+    }
+
+    if (interaction.isButton() && interaction.customId === 'rd4x_gerar_senha') {
+      try {
+        await interaction.deferReply({ ephemeral: true });
+
+        const discordId = String(interaction.user.id);
+        const username = interaction.user.globalName || interaction.user.username || null;
+
+        if (!db.productKeys || typeof db.productKeys !== 'object') {
+          db.productKeys = {};
+        }
+
+        let productKey = null;
+        let productKeyHash = null;
+
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const candidate = generateProductKey();
+          const candidateHash = hashProductKey(candidate);
+
+          if (!db.productKeys[candidateHash]) {
+            productKey = candidate;
+            productKeyHash = candidateHash;
+            break;
+          }
+        }
+
+        if (!productKey || !productKeyHash) {
+          logErro('PRODUCT_KEY', 'Não foi possível gerar uma Key única.');
+          return interaction.editReply({
             content: '❌ Não foi possível gerar sua Key agora. Tente novamente.'
           });
-        } catch {
-          return null;
+        }
+
+        const agora = Date.now();
+
+        db.productKeys[productKeyHash] = {
+          discordId,
+          username,
+          createdAt: agora,
+          redeemedAt: null,
+          expiresAt: agora + 5 * 60 * 1000,
+          sessionExpiresAt: null,
+          status: 'active',
+          hwid: null
+        };
+
+        saveDB(true);
+
+        const registered = db.productKeys[productKeyHash];
+        if (!registered || String(registered.discordId) !== discordId) {
+          logErro('PRODUCT_KEY', 'Falha ao confirmar registro da Key.');
+          delete db.productKeys[productKeyHash];
+          saveDB(true);
+
+          return interaction.editReply({
+            content: '❌ Ocorreu um erro ao registrar sua Key. Tente novamente.'
+          });
+        }
+
+        audit(discordId, 'product_key_generated', discordId, {
+          username,
+          keyHash: productKeyHash,
+          expiresAt: registered.expiresAt
+        });
+
+        await enviarLogDiscord({
+          titulo: '🔑 Nova Product Key Gerada',
+          cor: 0x2ecc71,
+          campos: [
+            { name: '👤 Usuário', value: `<@${discordId}> (\`${username || discordId}\`)`, inline: true },
+            { name: '⏳ Expira em', value: '`5 minutos` (se não resgatada)', inline: true }
+          ]
+        });
+
+        try {
+          return await interaction.editReply({
+            content:
+              `🔑 **Sua RD4X Key foi gerada!**\n\n` +
+              `\`${productKey}\`\n\n` +
+              `⏳ Ela expira em **5 minutos** se não for utilizada.\n` +
+              `📋 Copie a Key e cole no sistema de verificação.\n\n` +
+              `⚠️ Não compartilhe esta Key com ninguém.`
+          });
+        } catch (replyError) {
+          if (replyError?.code === 10062) {
+            logErro('PRODUCT_KEY', 'Interação expirada (10062). A Key já foi registrada.');
+            return null;
+          }
+          throw replyError;
+        }
+      } catch (error) {
+        logErro('PRODUCT_KEY', 'Erro ao gerar Key:', error);
+        if (error?.code === 10062 || error?.code === 40060) return null;
+
+        if (interaction.isRepliable()) {
+          try {
+            return await interaction.editReply({
+              content: '❌ Não foi possível gerar sua Key agora. Tente novamente.'
+            });
+          } catch {
+            return null;
+          }
         }
       }
     }
-  }
 
-  // ==========================================================
-  // BOTÕES DOS TERMOS DE COMPRA
-  // ==========================================================
+    // ==========================================================
+    // BOTÕES DOS TERMOS DE COMPRA
+    // ==========================================================
 
-  if (
-    interaction.isButton() &&
-    (interaction.customId.startsWith('ticket_termos_aceitar:') ||
-      interaction.customId.startsWith('ticket_termos_recusar:'))
-  ) {
-    const [acaoTermos, modalidade, donoCliqueId, parentCategoryId] = interaction.customId.split(':');
+    if (
+      interaction.isButton() &&
+      (interaction.customId.startsWith('ticket_termos_aceitar:') ||
+        interaction.customId.startsWith('ticket_termos_recusar:'))
+    ) {
+      const [acaoTermos, modalidade, donoCliqueId, parentCategoryId] = interaction.customId.split(':');
 
-    if (donoCliqueId && String(interaction.user.id) !== String(donoCliqueId)) {
+      if (donoCliqueId && String(interaction.user.id) !== String(donoCliqueId)) {
+        return interaction.reply({
+          content: '❌ Apenas quem iniciou a abertura deste ticket pode confirmar os termos.',
+          ephemeral: true
+        });
+      }
+
+      if (acaoTermos === 'ticket_termos_recusar') {
+        audit(interaction.user.tag, 'ticket_terms_declined', modalidade || 'compras');
+
+        return interaction.update({
+          content: '↩️ Abertura cancelada. Você voltou para a tela normal do painel.',
+          embeds: [],
+          components: []
+        });
+      }
+
+      if (modalidade !== 'compras' || !interaction.guild || !interaction.member) {
+        return interaction.update({
+          content: '❌ Não foi possível concluir a abertura. Selecione novamente no painel.',
+          embeds: [],
+          components: []
+        });
+      }
+
+      const resultado = await executarAberturaTicket(
+        interaction.guild,
+        interaction.member,
+        parentCategoryId || null,
+        'compras',
+        true
+      );
+
+      if (!resultado.ok) {
+        return interaction.update({
+          content: resultado.mensagem,
+          embeds: [],
+          components: []
+        });
+      }
+      purchaseTermsAccepted.add(String(interaction.user.id));
+      syncDB(true);
+
+      return interaction.update({
+        content: `✅ Termos aceitos! Seu ticket foi criado: ${resultado.channel}`,
+        embeds: [],
+        components: []
+      });
+    }
+
+    // ==========================================================
+    // SELECT MENU: CRIAR TICKET -> TERMOS APENAS EM "COMPRAS"
+    // ==========================================================
+
+    if (!interaction.isStringSelectMenu() || interaction.customId !== 'criar_ticket') {
+      return;
+    }
+
+    const modalidade = interaction.values[0];
+    const modalidadesValidas = ['compras', 'reports', 'reclamacoes', 'geral'];
+
+    if (!modalidadesValidas.includes(modalidade)) {
       return interaction.reply({
-        content: '❌ Apenas quem iniciou a abertura deste ticket pode confirmar os termos.',
+        content: '❌ Modalidade inválida.',
         ephemeral: true
       });
     }
 
-    if (acaoTermos === 'ticket_termos_recusar') {
-      audit(interaction.user.tag, 'ticket_terms_declined', modalidade || 'compras');
+    const rowReset = construirRowMenuTicket();
+    await interaction.message.edit({ components: [rowReset] }).catch(() => {});
 
-      return interaction.update({
-        content: '↩️ Abertura cancelada. Você voltou para a tela normal do painel.',
-        embeds: [],
-        components: []
-      });
-    }
+    const guild = interaction.guild;
+    const member = interaction.member;
+    const parentCategoryId = interaction.channel?.parentId || '';
 
-    if (modalidade !== 'compras' || !interaction.guild || !interaction.member) {
-      return interaction.update({
-        content: '❌ Não foi possível concluir a abertura. Selecione novamente no painel.',
-        embeds: [],
-        components: []
-      });
-    }
+    if (modalidade !== 'compras') {
+      const resultadoDireto = await executarAberturaTicket(
+        guild,
+        member,
+        parentCategoryId || null,
+        modalidade,
+        false
+      );
 
-    const resultado = await executarAberturaTicket(
-      interaction.guild,
-      interaction.member,
-      parentCategoryId || null,
-      'compras',
-      true
-    );
+      if (!resultadoDireto.ok) {
+        return interaction.reply({
+          content: resultadoDireto.mensagem,
+          ephemeral: true
+        });
+      }
 
-    if (!resultado.ok) {
-      return interaction.update({
-        content: resultado.mensagem,
-        embeds: [],
-        components: []
-      });
-    }
-    purchaseTermsAccepted.add(String(interaction.user.id));
-    syncDB(true);
-
-    return interaction.update({
-      content: `✅ Termos aceitos! Seu ticket foi criado: ${resultado.channel}`,
-      embeds: [],
-      components: []
-    });
-  }
-
-  // ==========================================================
-  // SELECT MENU: CRIAR TICKET -> TERMOS APENAS EM "COMPRAS"
-  // ==========================================================
-
-  if (!interaction.isStringSelectMenu() || interaction.customId !== 'criar_ticket') {
-    return;
-  }
-
-  const modalidade = interaction.values[0];
-  const modalidadesValidas = ['compras', 'reports', 'reclamacoes', 'geral'];
-
-  if (!modalidadesValidas.includes(modalidade)) {
-    return interaction.reply({
-      content: '❌ Modalidade inválida.',
-      ephemeral: true
-    });
-  }
-
-  const rowReset = construirRowMenuTicket();
-  await interaction.message.edit({ components: [rowReset] }).catch(() => {});
-
-  const guild = interaction.guild;
-  const member = interaction.member;
-  const parentCategoryId = interaction.channel?.parentId || '';
-
-  if (modalidade !== 'compras') {
-    const resultadoDireto = await executarAberturaTicket(
-      guild,
-      member,
-      parentCategoryId || null,
-      modalidade,
-      false
-    );
-
-    if (!resultadoDireto.ok) {
       return interaction.reply({
-        content: resultadoDireto.mensagem,
+        content: `✅ Ticket criado: ${resultadoDireto.channel}`,
         ephemeral: true
       });
     }
 
+    if (purchaseTermsAccepted.has(String(member.id))) {
+      const resultadoAceito = await executarAberturaTicket(
+        guild,
+        member,
+        parentCategoryId || null,
+        'compras',
+        true
+      );
+
+      if (!resultadoAceito.ok) {
+        return interaction.reply({
+          content: resultadoAceito.mensagem,
+          ephemeral: true
+        });
+      }
+
+      return interaction.reply({
+        content: `✅ Ticket criado: ${resultadoAceito.channel}`,
+        ephemeral: true
+      });
+    }
+
+    const preValidacao = await validarAberturaTicket(guild, member);
+    if (!preValidacao.ok) {
+      return interaction.reply({
+        content: preValidacao.mensagem,
+        ephemeral: true
+      });
+    }
+
+    const embedTermos = new EmbedBuilder()
+      .setTitle('📜 Termos de Compra — RD4X Hub')
+      .setColor(0xff0033)
+      .setDescription(
+        'Antes de abrir seu ticket no **Sistema de Compras**, leia e confirme os termos abaixo:\n\n' +
+        `🔗 **[Antes de comprar, leia os termos completos](${URL_TERMOS})**\n\n` +
+        '• **Validade:** O plano VIP/Painel vale pelo período contratado.\n' +
+        '• **HWID:** O acesso vincula ao dispositivo no primeiro uso; trocas exigem reset pela equipe.\n' +
+        '• **Reembolso:** Após a liberação do acesso/produto, não há reembolso.\n' +
+        '• **Conduta:** Tickets abertos sem motivo ou com spam podem resultar em bloqueio.'
+      )
+      .setFooter({ text: 'Clique em "Concordo" para abrir o ticket ou "Não concordo" para voltar.' })
+      .setTimestamp();
+
+    const rowTermos = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId(`ticket_termos_aceitar:${modalidade}:${member.id}:${parentCategoryId}`)
+        .setLabel('Concordo')
+        .setEmoji('✅')
+        .setStyle(ButtonStyle.Success),
+      new ButtonBuilder()
+        .setCustomId(`ticket_termos_recusar:${modalidade}:${member.id}:${parentCategoryId}`)
+        .setLabel('Não concordo')
+        .setEmoji('❌')
+        .setStyle(ButtonStyle.Danger)
+    );
+
     return interaction.reply({
-      content: `✅ Ticket criado: ${resultadoDireto.channel}`,
+      embeds: [embedTermos],
+      components: [rowTermos],
       ephemeral: true
     });
-  }
-if (purchaseTermsAccepted.has(String(member.id))) {
-  const resultadoAceito = await executarAberturaTicket(
-    guild,
-    member,
-    parentCategoryId || null,
-    'compras',
-    true
-  );
-
-  if (!resultadoAceito.ok) {
-    return interaction.reply({
-      content: resultadoAceito.mensagem,
-      ephemeral: true
-    });
-  }
-
-  return interaction.reply({
-    content: `✅ Ticket criado: ${resultadoAceito.channel}`,
-    ephemeral: true
-  });
-}
-  const preValidacao = await validarAberturaTicket(guild, member);
-  if (!preValidacao.ok) {
-    return interaction.reply({
-      content: preValidacao.mensagem,
-      ephemeral: true
-    });
-  }
-
-  const embedTermos = new EmbedBuilder()
-    .setTitle('📜 Termos de Compra — RD4X Hub')
-    .setColor(0xff0033)
-    .setDescription(
-      'Antes de abrir seu ticket no **Sistema de Compras**, leia e confirme os termos abaixo:\n\n' +
-      `🔗 **[Antes de comprar, leia os termos completos](${URL_TERMOS})**\n\n` +
-      '• **Validade:** O plano VIP/Painel vale pelo período contratado.\n' +
-      '• **HWID:** O acesso vincula ao dispositivo no primeiro uso; trocas exigem reset pela equipe.\n' +
-      '• **Reembolso:** Após a liberação do acesso/produto, não há reembolso.\n' +
-      '• **Conduta:** Tickets abertos sem motivo ou com spam podem resultar em bloqueio.'
-    )
-    .setFooter({ text: 'Clique em "Concordo" para abrir o ticket ou "Não concordo" para voltar.' })
-    .setTimestamp();
-
-  const rowTermos = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`ticket_termos_aceitar:${modalidade}:${member.id}:${parentCategoryId}`)
-      .setLabel('Concordo')
-      .setEmoji('✅')
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId(`ticket_termos_recusar:${modalidade}:${member.id}:${parentCategoryId}`)
-      .setLabel('Não concordo')
-      .setEmoji('❌')
-      .setStyle(ButtonStyle.Danger)
-  );
-
-  return interaction.reply({
-    embeds: [embedTermos],
-    components: [rowTermos],
-    ephemeral: true
-  });
   } catch (erro) {
     logErro('INTERACTION', 'Erro não tratado em interação:', erro);
     if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
