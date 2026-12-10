@@ -3242,6 +3242,47 @@ async function buscarInformacoesNosCanaisAbertos(guild, pergunta) {
     .join('\n\n');
 }
 
+function extrairRespostaTextoIA(bruta) {
+  let texto = String(bruta || '').trim();
+  if (!texto) return '';
+
+  // Remove cercas de código markdown se houver
+  const semCerca = texto
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  const candidatos = [texto, semCerca];
+  for (const cand of candidatos) {
+    const inicio = cand.indexOf('{');
+    const fim = cand.lastIndexOf('}');
+    if (inicio !== -1 && fim > inicio) {
+      const fatia = cand.slice(inicio, fim + 1);
+      try {
+        const obj = JSON.parse(fatia);
+        if (obj && typeof obj.resposta === 'string' && obj.resposta.trim()) {
+          return obj.resposta.trim();
+        }
+      } catch {
+        // Tenta extrair o campo "resposta" via regex caso o JSON tenha quebras de linha literais
+        const matchResp = fatia.match(/"resposta"\s*:\s*"((?:\\.|[^"\\])*)"/);
+        if (matchResp) {
+          try {
+            return JSON.parse(`"${matchResp[1]}"`).trim();
+          } catch {
+            return matchResp[1]
+              .replace(/\\n/g, '\n')
+              .replace(/\\"/g, '"')
+              .trim();
+          }
+        }
+      }
+    }
+  }
+
+  return texto;
+}
+
 async function processarTicketRD4XAI(message) {
   try {
     if (!message.guild || message.author.bot) return false;
@@ -3328,10 +3369,12 @@ async function processarTicketRD4XAI(message) {
       maxTokens: 900
     });
 
-    const precisaAdmin =
-      respostaBruta.includes('[CHAMAR_ADMIN]') && Boolean(ID_CARGO_ADMIN);
+    const textoExtraido = extrairRespostaTextoIA(respostaBruta);
 
-    const textoLimpo = respostaBruta
+    const precisaAdmin =
+      textoExtraido.includes('[CHAMAR_ADMIN]') && Boolean(ID_CARGO_ADMIN);
+
+    const textoLimpo = textoExtraido
       .replace(/\[CHAMAR_ADMIN\]/g, '')
       .trim();
 
