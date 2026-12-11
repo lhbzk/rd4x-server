@@ -27,7 +27,6 @@ const crypto = require('crypto');
 
 // ============================================================
 // RD4X HUB — BOT + TICKETS + WHITELIST/HWID + API ROBLOX
-// ============================================================
 
 process.env.NODE_ENV = process.env.NODE_ENV || 'production'; // SEGURANÇA: produção como padrão.
 
@@ -618,7 +617,7 @@ async function notificarNovoBooster(member) {
     await canal.send({
       embeds: [
         new EmbedBuilder()
-          .setTitle('🚀 Novo Booster do RD4X Team!')
+          .setTitle('Novo Booster do RD4X Team!')
           .setColor(0x9b59b6)
           .setDescription(`${member} está impulsionando o servidor e recebeu acesso ao benefício Booster`)
           .setTimestamp()
@@ -638,10 +637,10 @@ async function notificarNovoBooster(member) {
   await member.send({
     embeds: [
       new EmbedBuilder()
-        .setTitle('🚀 Seu benefício Booster está ativo!')
+        .setTitle('Seu benefício Booster está ativo!')
         .setColor(0x9b59b6)
         .setDescription(
-          'Valeu por impulsionar o servidor!\n\n' +
+          'Vlw por impulsionar o servidor!\n\n' +
           'Para liberar seu acesso ao RD4X Hub, clique no botão abaixo e informe seu nick do Roblox.\n' +
           'O benefício permanece ativo enquanto seu impulso estiver ativo.'
         )
@@ -5679,9 +5678,9 @@ client.on('messageCreate', async message => {
       .setColor(0xff0000)
       .setTitle(`${message.guild.name} SUPORTE\nTICKETS`)
       .setDescription(
-        '## **Suporte**\n\n' +
-        '>>> **Para começar seu atendimento, selecione uma das opções abaixo e aguarde a resposta dos administradores.**\n\n' +
-        '**Clique Aqui ↓**'
+        '## **Suporte - Tickets**\n\n' +
+        '## <a:32665:1581042788353712319> Para Continuar:\nOs Tickets podem ser usados para Compras, Denúncias, Reclamações e Suporte.\nÉ proibido abrir Tickets para outras coisas que não fazem partes das categorias.\nAbra um ticket e envie uma mensagem para começar o atendimento. Aguarde Os administradores.**\n\n' +
+        '## **Clique no menu e selecione a categoria.**'
       )
       .setImage(IMAGEM_TICKET_URL);
 
