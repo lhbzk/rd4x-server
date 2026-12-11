@@ -73,6 +73,8 @@ function envTexto(nome, padrao = '') {
 const ID_DONO = envTexto('ID_DONO');
 const ID_CARGO_ADMIN = envTexto('ID_CARGO_ADMIN');
 const ID_CARGO_CLIENTE = envTexto('ID_CARGO_CLIENTE');
+const ID_CARGO_BOOSTER = envTexto('ID_CARGO_BOOSTER');
+const ID_CANAL_BOOSTER = envTexto('ID_CANAL_BOOSTER');
 // NOVO: cargo que o usuário recebe ao se verificar (usado para saber quais canais a IA pode ler)
 const ID_CARGO_MEMBRO = envTexto('ID_CARGO_MEMBRO');
 const CHAVE_PIX = envTexto('CHAVE_PIX');
@@ -159,7 +161,9 @@ const LOGS_TOPICO_ARQUIVAR_MIN = (() => {
     ID_DONO,
     ID_CARGO_ADMIN,
     ID_CARGO_CLIENTE,
+    ID_CARGO_BOOSTER,
     ID_CARGO_MEMBRO,
+    ID_CANAL_BOOSTER,
     ID_CANAL_LOGS,
     ID_CANAL_LOGS_ARCLO,
     ID_CANAL_AVALIACOES,
@@ -279,7 +283,8 @@ const DEFAULT_DB = {
   avaliacoes: [],
   avaliacoesPendentes: {},
   painelStatus: { messageId: null },
-  vincularAutorizados: {}
+  vincularAutorizados: {},
+  boosterAccess: {}
 };
 
 function loadDB() {
@@ -303,6 +308,7 @@ function loadDB() {
 
 let db = loadDB();
 if (!db.vincularAutorizados || typeof db.vincularAutorizados !== 'object') db.vincularAutorizados = {};
+if (!db.boosterAccess || typeof db.boosterAccess !== 'object') db.boosterAccess = {};
 const cooldownSuporte = new Map();
 let saveTimer = null;
 
@@ -474,6 +480,111 @@ function isAdmin(member, userId) {
 
 function isOwner(userId) {
   return userId === ID_DONO;
+}
+
+function obterAcessoBooster(discordId) {
+  return db.boosterAccess?.[String(discordId)] || null;
+}
+
+function usuarioEstaImpulsionando(member) {
+  return Boolean(member?.premiumSince);
+}
+
+async function notificarNovoBooster(member) {
+  if (!member?.guild || !member.user) return;
+  if (!db.boosterAccess || typeof db.boosterAccess !== 'object') db.boosterAccess = {};
+
+  const anterior = obterAcessoBooster(member.id);
+  if (anterior?.active) return;
+
+  db.boosterAccess[member.id] = {
+    discordId: member.id,
+    nick: null,
+    active: true,
+    revoked: false,
+    hwid: 'LIVRE',
+    startedAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  saveDB(true);
+
+  if (ID_CARGO_BOOSTER) {
+    await member.roles.add(ID_CARGO_BOOSTER).catch(error =>
+      logErro('BOOSTER', `Não foi possível atribuir o cargo Booster a ${member.id}:`, error)
+    );
+  }
+
+  const canal = ID_CANAL_BOOSTER
+    ? (member.guild.channels.cache.get(ID_CANAL_BOOSTER) ||
+       await member.guild.channels.fetch(ID_CANAL_BOOSTER).catch(() => null))
+    : null;
+
+  if (canal && typeof canal.send === 'function') {
+    await canal.send({
+      embeds: [
+        new EmbedBuilder()
+          .setTitle('🚀 Novo Booster do RD4X Team!')
+          .setColor(0x9b59b6)
+          .setDescription(`${member} está impulsionando o servidor e recebeu acesso ao benefício Booster`)
+          .setTimestamp()
+      ],
+      allowedMentions: { users: [member.id] }
+    }).catch(error => logErro('BOOSTER', 'Falha ao publicar anúncio de Booster:', error));
+  }
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('rd4x_boost_cadastro')
+      .setLabel('Adicionar Nick do Roblox')
+      .setEmoji('🎮')
+      .setStyle(ButtonStyle.Primary)
+  );
+
+  await member.send({
+    embeds: [
+      new EmbedBuilder()
+        .setTitle('🚀 Seu benefício Booster está ativo!')
+        .setColor(0x9b59b6)
+        .setDescription(
+          'Valeu por impulsionar o servidor!\n\n' +
+          'Para liberar seu acesso ao RD4X Hub, clique no botão abaixo e informe seu nick do Roblox.\n' +
+          'O benefício permanece ativo enquanto seu impulso estiver ativo.'
+        )
+        .setTimestamp()
+    ],
+    components: [row]
+  }).catch(error => logErro('BOOSTER', `Não foi possível enviar DM ao Booster ${member.id}:`, error));
+
+  audit('SYSTEM', 'booster_started', member.id);
+}
+
+async function encerrarAcessoBooster(discordId, motivo = 'boost_ended') {
+  const acesso = obterAcessoBooster(discordId);
+  if (!acesso || acesso.active !== true) return false;
+
+  acesso.active = false;
+  acesso.revoked = false;
+  acesso.endedAt = new Date().toISOString();
+  acesso.updatedAt = new Date().toISOString();
+  db.boosterAccess[discordId] = acesso;
+  saveDB(true);
+
+  const guild = await getGuild();
+  if (guild && ID_CARGO_BOOSTER) {
+    const member = await guild.members.fetch(discordId).catch(() => null);
+    if (member) await member.roles.remove(ID_CARGO_BOOSTER).catch(() => {});
+  }
+
+  const user = await client.users.fetch(discordId).catch(() => null);
+  if (user) {
+    await user.send(
+      '⚠️ Seu impulso no servidor foi encerrado e o benefício Booster do RD4X Hub foi desativado. ' +
+      'Se voltar a impulsionar o servidor, poderá ativá-lo novamente.'
+    ).catch(() => {});
+  }
+
+  audit('SYSTEM', motivo, discordId, { nick: acesso.nick || null });
+  return true;
 }
 
 // ============================================================
@@ -754,6 +865,39 @@ app.get('/api/v2/whitelist', async (req, res) => {
         cor: 0xffaa00
       });
 
+      const boosterDepoisDaExpiracao = Object.entries(db.boosterAccess || {}).find(([discordId, acesso]) =>
+        acesso &&
+        acesso.active === true &&
+        acesso.revoked !== true &&
+        String(acesso.nick || '').toLowerCase() === nickRoblox.toLowerCase()
+      );
+
+      if (boosterDepoisDaExpiracao) {
+        const [discordId, acessoBooster] = boosterDepoisDaExpiracao;
+        if (acessoBooster.hwid && acessoBooster.hwid !== 'LIVRE' && acessoBooster.hwid !== hwidCliente) {
+          await notificarSuspeitaHWID(nickRoblox, hwidCliente, acessoBooster.hwid, req.ip);
+          return res.json({
+            success: false,
+            whitelisted: false,
+            message: 'HWID incompativel. Uso em outro aparelho detectado!'
+          });
+        }
+        if (!acessoBooster.hwid || acessoBooster.hwid === 'LIVRE') {
+          acessoBooster.hwid = hwidCliente;
+          acessoBooster.hwidBoundAt = new Date().toISOString();
+          db.boosterAccess[discordId] = acessoBooster;
+          saveDB();
+        }
+        return res.json({
+          success: true,
+          whitelisted: true,
+          role: 'Booster',
+          plano: 'BOOSTER',
+          plan: 'BOOSTER',
+          tier: 'BOOSTER'
+        });
+      }
+
       return res.json({
         success: false,
         whitelisted: false,
@@ -794,6 +938,42 @@ app.get('/api/v2/whitelist', async (req, res) => {
       plano: 'VIP',
       plan: 'VIP',
       tier: 'VIP'
+    });
+  }
+
+  const boosterEntry = Object.entries(db.boosterAccess || {}).find(([discordId, acesso]) =>
+    acesso &&
+    acesso.active === true &&
+    acesso.revoked !== true &&
+    String(acesso.nick || '').toLowerCase() === nickRoblox.toLowerCase()
+  );
+
+  if (boosterEntry) {
+    const [discordId, acesso] = boosterEntry;
+    if (acesso.hwid && acesso.hwid !== 'LIVRE' && acesso.hwid !== hwidCliente) {
+      await notificarSuspeitaHWID(nickRoblox, hwidCliente, acesso.hwid, req.ip);
+      return res.json({
+        success: false,
+        whitelisted: false,
+        message: 'HWID incompativel. Uso em outro aparelho detectado!'
+      });
+    }
+
+    if (!acesso.hwid || acesso.hwid === 'LIVRE') {
+      acesso.hwid = hwidCliente;
+      acesso.hwidBoundAt = new Date().toISOString();
+      db.boosterAccess[discordId] = acesso;
+      saveDB();
+      audit('ROBLOX_API', 'booster_hwid_bound', nickRoblox, { discordId });
+    }
+
+    return res.json({
+      success: true,
+      whitelisted: true,
+      role: 'Booster',
+      plano: 'BOOSTER',
+      plan: 'BOOSTER',
+      tier: 'BOOSTER'
     });
   }
 
@@ -1132,8 +1312,18 @@ function estaNaWhitelistAtiva(identificador) {
 
       usuariosLiberados.delete(chave);
       syncDB();
-      return false;
+      continue;
     }
+  }
+
+  for (const acesso of Object.values(db.boosterAccess || {})) {
+    if (!acesso || acesso.active !== true || acesso.revoked === true) continue;
+    const nickBooster = String(acesso.nick || '').trim();
+    const robloxId = String(acesso.robloxUserId || '').trim();
+    if (
+      (nickBooster && nickBooster.toLowerCase() === chaveMinuscula) ||
+      (robloxId && robloxId === chaveExata)
+    ) return true;
   }
 
   return false;
@@ -1500,6 +1690,8 @@ async function verificarConfiguracao() {
 
   const opcionaisAusentes = {
     ID_CARGO_CLIENTE: 'o cargo de cliente não será removido quando o VIP expirar',
+    ID_CARGO_BOOSTER: 'o cargo visual de Booster não será atribuído/removido automaticamente',
+    ID_CANAL_BOOSTER: 'os anúncios públicos de novos Boosters ficarão desativados',
     ID_CANAL_AVALIACOES: 'as avaliações de atendimento não serão publicadas',
     ID_CANAL_STATUS: 'o painel de status fica desativado',
     ID_CANAL_GERAR: 'o comando !gerar funciona em qualquer canal',
@@ -2535,6 +2727,25 @@ client.once('ready', async () => {
   if (!loopsBackgroundIniciados) {
     loopsBackgroundIniciados = true;
     let i = 0;
+
+    // Reconcilia periodicamente os benefícios já registrados para evitar acesso
+    // permanente caso o evento de término do impulso tenha sido perdido.
+    setInterval(async () => {
+      try {
+        const guild = await getGuild();
+        if (!guild) return;
+
+        for (const [discordId, acesso] of Object.entries(db.boosterAccess || {})) {
+          if (!acesso || acesso.active !== true) continue;
+          const member = await guild.members.fetch(discordId).catch(() => null);
+          if (!member || !usuarioEstaImpulsionando(member)) {
+            await encerrarAcessoBooster(discordId, 'booster_reconciled_inactive');
+          }
+        }
+      } catch (error) {
+        logErro('BOOSTER', 'Falha na reconciliação periódica de Boosters:', error);
+      }
+    }, 5 * 60 * 1000);
 
     setInterval(() => {
       const lista = [
@@ -3984,7 +4195,7 @@ client.on('messageCreate', async message => {
         {
           name: '💎 Clientes & VIP',
           value:
-            '`!liberar` • `!renovar` • `!transferir` • `!retirarpainel` • `!status` • `!tempo` • `!info` • `!clientes` • `!expirando` • `!check`'
+            '`!liberar` • `!renovar` • `!transferir` • `!retirarpainel` • `!rBoost` • `!DelBoost` • `!status` • `!tempo` • `!info` • `!clientes` • `!expirando` • `!check`'
         },
         {
           name: '🔄 HWID & Segurança',
@@ -4645,6 +4856,67 @@ client.on('messageCreate', async message => {
           .setTimestamp()
       ]
     });
+  }
+
+  if (comando === '!rboost') {
+    if (!admin) return message.reply('❌ Sem permissão.');
+    const nick = String(args[1] || '').trim();
+    const member = message.mentions.members.first();
+
+    if (!nick || !member) {
+      return message.reply('⚠️ Use `!rBoost [NickRoblox] @membro`.');
+    }
+
+    const acesso = obterAcessoBooster(member.id);
+    if (!acesso || acesso.active !== true || acesso.revoked === true) {
+      return message.reply('❌ Esse membro não possui um benefício Booster ativo.');
+    }
+    if (!usuarioEstaImpulsionando(member)) {
+      return message.reply('❌ O membro não está mais impulsionando o servidor.');
+    }
+
+    const vipExistente = buscarUsuarioVip(nick);
+    if (vipExistente && String(vipExistente.dados?.discordId || '') !== String(member.id)) {
+      return message.reply('❌ Esse nick já está vinculado a outro acesso VIP.');
+    }
+
+    acesso.nick = nick;
+    acesso.updatedAt = new Date().toISOString();
+    db.boosterAccess[member.id] = acesso;
+    saveDB(true);
+    audit(message.author.tag, 'booster_nick_updated', member.id, { nick });
+
+    await member.send(`✅ Seu nick do Roblox foi atualizado para **${nick}** no benefício Booster.`).catch(() => {});
+    return message.reply(`✅ Nick Booster de ${member} atualizado para **${nick}**.`);
+  }
+
+  if (comando === '!delboost') {
+    if (!admin) return message.reply('❌ Sem permissão.');
+    const member = message.mentions.members.first();
+    if (!member) return message.reply('⚠️ Use `!DelBoost @membro`.');
+
+    let acesso = obterAcessoBooster(member.id);
+    if (!acesso) {
+      acesso = {
+        discordId: member.id,
+        nick: null,
+        active: usuarioEstaImpulsionando(member),
+        revoked: true,
+        hwid: 'LIVRE',
+        startedAt: null
+      };
+    } else {
+      acesso.active = usuarioEstaImpulsionando(member);
+      acesso.revoked = true;
+      acesso.revokedAt = new Date().toISOString();
+    }
+
+    db.boosterAccess[member.id] = acesso;
+    saveDB(true);
+    if (ID_CARGO_BOOSTER) await member.roles.remove(ID_CARGO_BOOSTER).catch(() => {});
+    audit(message.author.tag, 'booster_access_revoked', member.id, { nick: acesso.nick || null });
+    await member.send('🔒 A equipe revogou seu benefício Booster do RD4X Hub.').catch(() => {});
+    return message.reply(`🔒 Benefício Booster de ${member} revogado. O acesso VIP comprado não foi alterado.`);
   }
 
   if (comando === '!liberar') {
@@ -5517,9 +5789,102 @@ function construirRowMenuTicket() {
   return new ActionRowBuilder().addComponents(menu);
 }
 
+client.on('guildMemberUpdate', async (oldMember, newMember) => {
+  try {
+    const antes = usuarioEstaImpulsionando(oldMember);
+    const agora = usuarioEstaImpulsionando(newMember);
+    if (!antes && agora) {
+      await notificarNovoBooster(newMember);
+      return;
+    }
+    if (antes && !agora) {
+      await encerrarAcessoBooster(newMember.id, 'booster_ended');
+    }
+  } catch (error) {
+    logErro('BOOSTER', `Falha ao atualizar benefício Booster de ${newMember?.id || 'desconhecido'}:`, error);
+  }
+});
+
 client.on('interactionCreate', async interaction => {
   try {
     if (await tratarInteracaoAvaliacao(interaction)) return;
+
+    if (interaction.isButton() && interaction.customId === 'rd4x_boost_cadastro') {
+      const acesso = obterAcessoBooster(interaction.user.id);
+      const guild = await getGuild();
+      const member = guild ? await guild.members.fetch(interaction.user.id).catch(() => null) : null;
+
+      if (!acesso || acesso.active !== true || acesso.revoked === true ||
+          !member || !usuarioEstaImpulsionando(member)) {
+        return interaction.reply({
+          content: '❌ Sem Permissão. Seu benefício Booster não está ativo.'
+        });
+      }
+
+      const modal = new ModalBuilder()
+        .setCustomId('rd4x_boost_modal')
+        .setTitle('Cadastrar Nick do Roblox');
+      const campoNick = new TextInputBuilder()
+        .setCustomId('roblox_nick')
+        .setLabel('Seu nick do Roblox')
+        .setPlaceholder('Digite seu nick exatamente como aparece no Roblox')
+        .setStyle(TextInputStyle.Short)
+        .setMinLength(3)
+        .setMaxLength(20)
+        .setRequired(true);
+      modal.addComponents(new ActionRowBuilder().addComponents(campoNick));
+      return interaction.showModal(modal);
+    }
+
+    if (interaction.isModalSubmit() && interaction.customId === 'rd4x_boost_modal') {
+      const guild = await getGuild();
+      const member = guild ? await guild.members.fetch(interaction.user.id).catch(() => null) : null;
+      const acesso = obterAcessoBooster(interaction.user.id);
+
+      if (!acesso || acesso.active !== true || acesso.revoked === true ||
+          !member || !usuarioEstaImpulsionando(member)) {
+        return interaction.reply({
+          content: '❌ Sem Permissão. O impulso não está mais ativo ou o benefício foi revogado.'
+        });
+      }
+
+      const nick = interaction.fields.getTextInputValue('roblox_nick').trim();
+      if (!/^[A-Za-z0-9_]{3,20}$/.test(nick)) {
+        return interaction.reply({
+          content: '❌ Nick inválido. Use de 3 a 20 caracteres: letras, números ou _.'
+        });
+      }
+
+      const vipExistente = buscarUsuarioVip(nick);
+      if (vipExistente && String(vipExistente.dados?.discordId || '') !== String(interaction.user.id)) {
+        return interaction.reply({
+          content: '❌ Esse nick já está vinculado a outro acesso VIP. Fale com a equipe.'
+        });
+      }
+
+      const conflitoBooster = Object.entries(db.boosterAccess || {}).find(([id, item]) =>
+        id !== interaction.user.id &&
+        item?.active === true &&
+        item?.revoked !== true &&
+        String(item.nick || '').toLowerCase() === nick.toLowerCase()
+      );
+      if (conflitoBooster) {
+        return interaction.reply({
+          content: '❌ Esse nick já está vinculado a outro Booster.'
+        });
+      }
+
+      acesso.nick = nick;
+      acesso.hwid = acesso.hwid || 'LIVRE';
+      acesso.updatedAt = new Date().toISOString();
+      db.boosterAccess[interaction.user.id] = acesso;
+      saveDB(true);
+      audit(interaction.user.tag, 'booster_nick_registered', interaction.user.id, { nick });
+
+      return interaction.reply({
+        content: '✅ Seu nickname já foi enviado! Seu benefício Booster está vinculado ao Roblox.'
+      });
+    }
 
     if (interaction.isChatInputCommand() && interaction.commandName === 'botinfo') {
       const uptimeSeg = Math.floor(process.uptime());
