@@ -5756,7 +5756,7 @@ client.on('messageCreate', async message => {
       new ButtonBuilder()
         .setCustomId(`vip_renovar_rapido:${nickReal}`)
         .setLabel('Renovar (+2d Bônus)')
-        .setEmoji('<:32676:1581061968247136317>')
+        .setEmoji('💎')
         .setStyle(ButtonStyle.Secondary)
     );
 
@@ -5815,7 +5815,7 @@ client.on('messageCreate', async message => {
 function construirRowMenuTicket() {
   const menu = new StringSelectMenuBuilder()
     .setCustomId('criar_ticket')
-    .setPlaceholder('<:32690:1581051944619876435> Selecione o tipo de atendimento')
+    .setPlaceholder('🎫 Selecione o tipo de atendimento')
     .addOptions(
       {
         label: 'Sistema de Compras',
@@ -5980,7 +5980,7 @@ client.on('interactionCreate', async interaction => {
         new ButtonBuilder()
           .setCustomId(`vip_renovar_rapido:${nickReal}`)
           .setLabel('Renovar (+2d Bônus)')
-          .setEmoji('<:32676:1581061968247136317>')
+          .setEmoji('💎')
           .setStyle(ButtonStyle.Secondary)
       );
 
@@ -6424,12 +6424,12 @@ client.on('interactionCreate', async interaction => {
       new ButtonBuilder()
         .setCustomId(`ticket_termos_aceitar:${modalidade}:${member.id}:${parentCategoryId}`)
         .setLabel('Concordo')
-        .setEmoji('<a:32668:1581042709832011836>')
+        .setEmoji('✅')
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId(`ticket_termos_recusar:${modalidade}:${member.id}:${parentCategoryId}`)
         .setLabel('Não concordo')
-        .setEmoji('<:32687:1581064136744509641>')
+        .setEmoji('❌')
         .setStyle(ButtonStyle.Danger)
     );
 
