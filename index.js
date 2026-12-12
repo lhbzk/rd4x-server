@@ -3305,14 +3305,16 @@ function iaTicketDisponivel() {
   return groqOk || geminiOk;
 }
 
-// Trava do !assumir: o Admin que assumiu continua falando; o cargo Admin passa a só LER o canal.
-async function aplicarTravaAssumir(canal, adminId) {
+// Trava do !assumir: o Admin que assumiu continua falando; os demais Admins passam a só LER o canal.
+// Retorna a lista de IDs de Admins que receberam trava individual (para o !soltar desfazer).
+async function aplicarTravaAssumir(canal, adminId, donoTicketId) {
   // 1º o Admin que assumiu (permissão de membro vence a do cargo)
   await canal.permissionOverwrites.edit(adminId, {
     ViewChannel: true,
     SendMessages: true,
     ReadMessageHistory: true
   });
+
   // 2º o cargo Admin vira somente leitura
   await canal.permissionOverwrites.edit(ID_CARGO_ADMIN, {
     ViewChannel: true,
@@ -3320,21 +3322,61 @@ async function aplicarTravaAssumir(canal, adminId) {
     SendMessages: false,
     AddReactions: false
   });
+
+  // 3º trava individual em cada Admin: permissão de membro vence qualquer permissão de OUTRO cargo
+  // (ex.: um cargo extra com "Enviar mensagens" liberado no canal) e overwrites antigos de membro.
+  const guild = canal.guild;
+  await guild.members.fetch().catch(() => null);
+  const cargo = guild.roles.cache.get(ID_CARGO_ADMIN);
+  const travados = [];
+
+  for (const membro of cargo?.members?.values() || []) {
+    if (membro.user?.bot) continue;
+    if (membro.id === adminId || membro.id === ID_DONO || membro.id === donoTicketId) continue;
+    try {
+      await canal.permissionOverwrites.edit(membro.id, {
+        ViewChannel: true,
+        ReadMessageHistory: true,
+        SendMessages: false,
+        AddReactions: false
+      });
+      travados.push(membro.id);
+    } catch (error) {
+      logErro('ASSUMIR', `Falha ao travar o Admin ${membro.id}:`, error);
+    }
+  }
+
+  return travados;
 }
 
-// Trava do !soltar: devolve ao cargo Admin a permissão de falar e remove o acesso extra de quem assumiu.
-async function removerTravaAssumir(canal, adminId, donoTicketId) {
+// Trava do !soltar: devolve a permissão de falar aos Admins e remove o acesso extra de quem assumiu.
+async function removerTravaAssumir(canal, adminId, donoTicketId, travados = []) {
   await canal.permissionOverwrites.edit(ID_CARGO_ADMIN, {
     ViewChannel: true,
     ReadMessageHistory: true,
     SendMessages: true,
     AddReactions: null
   });
+
+  for (const id of travados) {
+    try {
+      await canal.permissionOverwrites.edit(id, { SendMessages: null, AddReactions: null });
+      const ow = canal.permissionOverwrites.cache.get(id);
+      if (ow && ow.allow.bitfield === 0n && ow.deny.bitfield === 0n) {
+        await canal.permissionOverwrites.delete(id).catch(() => {});
+      }
+    } catch (error) {
+      logErro('SOLTAR', `Falha ao destravar o Admin ${id}:`, error);
+    }
+  }
+
   // Não remove o acesso do Dono nem do autor do ticket (eles já tinham permissão própria na criação).
   if (adminId && adminId !== ID_DONO && adminId !== donoTicketId) {
     await canal.permissionOverwrites.delete(adminId).catch(() => {});
   }
 }
+
+const avisoTravaAssumirCooldown = new Map();
 
 function normalizarNomeMencao(txt) {
   return String(txt || '')
@@ -4270,6 +4312,36 @@ client.on('messageCreate', async message => {
 
   if (ticketsAtivos.has(message.channel.id)) {
     const dados = ticketData(message.channel.id, message.author.id);
+
+    // Garantia extra da trava do !assumir: mesmo que o Discord permita (ex.: quem tem a permissão
+    // "Administrador"), mensagens de OUTROS Admins num ticket assumido são apagadas.
+    // Ficam liberados: quem assumiu, o Dono e o autor do ticket.
+    if (
+      dados.assumidoPor &&
+      dados.assumidoPor.id !== message.author.id &&
+      message.author.id !== dados.userId &&
+      !isOwner(message.author.id) &&
+      isAdmin(message.member, message.author.id)
+    ) {
+      const primeiroTermo = (message.content || '').trim().split(/\s+/)[0].toLowerCase();
+      if (primeiroTermo !== '!assumir' && primeiroTermo !== '!soltar') {
+        await message.delete().catch(() => {});
+
+        const chaveAviso = `${message.channel.id}:${message.author.id}`;
+        if (Date.now() - (avisoTravaAssumirCooldown.get(chaveAviso) || 0) > 30000) {
+          avisoTravaAssumirCooldown.set(chaveAviso, Date.now());
+          const aviso = await message.channel
+            .send({
+              content: `🔒 <@${message.author.id}>, este ticket foi assumido por **${dados.assumidoPor.tag}**. Você só pode ler.`,
+              allowedMentions: { users: [message.author.id] }
+            })
+            .catch(() => null);
+          if (aviso) setTimeout(() => aviso.delete().catch(() => {}), 6000);
+        }
+        return;
+      }
+    }
+
     dados.ultimoContato = Date.now();
     dados.avisoInatividade = false;
 
@@ -5365,11 +5437,7 @@ client.on('messageCreate', async message => {
     }
 
     try {
-      await aplicarTravaAssumir(message.channel, message.author.id);
-      // Se o Dono assumiu por cima, tira o acesso extra do Admin anterior.
-      if (anterior && anterior.id !== message.author.id && anterior.id !== ID_DONO && anterior.id !== dados.userId) {
-        await message.channel.permissionOverwrites.delete(anterior.id).catch(() => {});
-      }
+      dados.travadosAssumir = await aplicarTravaAssumir(message.channel, message.author.id, dados.userId);
     } catch (error) {
       logErro('ASSUMIR', 'Falha ao aplicar a trava de leitura no ticket:', error);
       return message.reply('<:32687:1581064136744509641> Não consegui travar o canal. Confira se o bot tem **Gerenciar Canais** e **Gerenciar Permissões** neste ticket.');
@@ -5413,13 +5481,14 @@ client.on('messageCreate', async message => {
     }
 
     try {
-      await removerTravaAssumir(message.channel, atual?.id || null, dados.userId);
+      await removerTravaAssumir(message.channel, atual?.id || null, dados.userId, dados.travadosAssumir || []);
     } catch (error) {
       logErro('SOLTAR', 'Falha ao remover a trava de leitura do ticket:', error);
       return message.reply('<:32687:1581064136744509641> Não consegui destravar o canal. Confira se o bot tem **Gerenciar Canais** e **Gerenciar Permissões** neste ticket.');
     }
 
     dados.assumidoPor = null;
+    dados.travadosAssumir = [];
     dados.status = 'aberto';
 
     ticketsAtivos.set(message.channel.id, dados);
