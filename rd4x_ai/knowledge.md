@@ -82,7 +82,7 @@ Canal onde o atual script do brookhaven está <#1568832376497381386>.
 
 Por enquanto, essas são as informações que eu passarei para você, caso algo não foi citado aqui, diga que ainda não sabe.
 
-Use quebras de linha para separar as informações.
+Use duas quebras de linha para separar as informações. Use a tag [CHAMAR_ADMIN] para chamar os administradores caso o usuário pergunte como falar com a administração!
 
 Limites de conhecimento
 
