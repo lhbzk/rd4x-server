@@ -70,8 +70,44 @@ const limiteWhitelist = rateLimit({ windowMs: 60 * 1000, limit: 12, standardHead
 const limiteKeys = rateLimit({ windowMs: 60 * 1000, limit: 8, standardHeaders: true, legacyHeaders: false, keyGenerator: req => `${(rateLimitModule.ipKeyGenerator ? rateLimitModule.ipKeyGenerator(req.ip) : req.ip)}:${String(req.body?.discordId || 'anon').slice(0, 40)}`, message: { success: false, valid: false, reason: 'rate_limited' } });
 const limitePost = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
 
+// Converte menções (<@id>, <@&id>) em nomes legíveis (@Nome) e neutraliza @everyone/@here.
+// Versão síncrona: usa apenas o cache do bot.
+function mencoesParaNomeSync(valor) {
+  const texto = String(valor ?? '');
+  const guilds = (typeof client !== 'undefined' && client?.guilds?.cache) ? [...client.guilds.cache.values()] : [];
+  return texto
+    .replace(/@everyone|@here/gi, m => `@\u200B${m.slice(1)}`)
+    .replace(/<@&(\d+)>/g, (_, id) => {
+      for (const g of guilds) {
+        const cargo = g.roles.cache.get(id);
+        if (cargo) return `@${cargo.name}`;
+      }
+      return '@cargo';
+    })
+    .replace(/<@!?(\d+)>/g, (_, id) => {
+      for (const g of guilds) {
+        const membro = g.members.cache.get(id);
+        if (membro) return `@${membro.displayName}`;
+      }
+      const u = client?.users?.cache?.get(id);
+      return u ? `@${u.globalName || u.username}` : '@usuário';
+    });
+}
+
+// Versão assíncrona: busca os usuários que ainda não estão no cache antes de converter.
+async function mencoesParaNome(valor) {
+  const texto = String(valor ?? '');
+  const ids = [...new Set([...texto.matchAll(/<@!?(\d+)>/g)].map(m => m[1]))].slice(0, 15);
+  await Promise.all(
+    ids
+      .filter(id => !client.users.cache.has(id))
+      .map(id => client.users.fetch(id).catch(() => null))
+  );
+  return mencoesParaNomeSync(texto);
+}
+
 function limparTextoApi(valor, max = 200) {
-  return String(valor ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/@everyone|@here/gi, '[menção]').replace(/<@!?\d+>|<@&\d+>/g, '[menção]').replace(/`/g, 'ˋ').trim().slice(0, max);
+  return mencoesParaNomeSync(String(valor ?? '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')).replace(/`/g, 'ˋ').trim().slice(0, max);
 }
 
 // ============================================================
@@ -296,7 +332,9 @@ async function enviarLogDiscord({
     if (anteriorLog && Date.now() - anteriorLog.at < 60000) { anteriorLog.count++; return; }
     const agregado = anteriorLog?.count || 0;
     logThrottle.set(`discord:${resumoChave}`, { at: Date.now(), count: 0 });
-    const seguroEmbed = v => String(v ?? '').replace(/@everyone|@here/gi, '[menção]').replace(/<@!?\d+>|<@&\d+>/g, '[menção]').replace(/`/g, 'ˋ');
+    // Busca no Discord os usuários mencionados que ainda não estão no cache, para exibir o nome.
+    await mencoesParaNome([titulo, descricao, description, footer, ...(campos || []).flatMap(c => [c?.name, c?.value])].join(' ')).catch(() => {});
+    const seguroEmbed = v => mencoesParaNomeSync(v).replace(/`/g, 'ˋ');
     const canal = await obterCanalLogs();
     if (!canal || typeof canal.send !== 'function') return;
 
@@ -1668,7 +1706,7 @@ async function registrarLogTicket(
   );
 
   dados.logs = dados.logs || [];
-  const eventoSeguro = String(novoEvento || '').replace(/@everyone|@here/gi, '[menção]').replace(/<@!?\d+>|<@&\d+>/g, '[menção]').replace(/`/g, 'ˋ').slice(0, 1000);
+  const eventoSeguro = (await mencoesParaNome(novoEvento || '')).replace(/`/g, 'ˋ').slice(0, 1000);
   dados.logs.push(`• [<t:${Math.floor(Date.now() / 1000)}:R>] ${eventoSeguro}`);
   if (dados.logs.length > 200) dados.logs.splice(0, dados.logs.length - 200);
   dados.ultimoContato = Date.now();
@@ -1682,7 +1720,7 @@ async function registrarLogTicket(
 
   if (topico.archived) await topico.setArchived(false).catch(() => {});
 
-  const usuarioSeguro = String(usuario || 'Não informado').replace(/@everyone|@here/gi, '[menção]').replace(/<@!?\d+>|<@&\d+>/g, '[menção]').replace(/`/g, 'ˋ').slice(0, 120);
+  const usuarioSeguro = (await mencoesParaNome(usuario || 'Não informado')).replace(/`/g, 'ˋ').slice(0, 120);
   const embedTopico = new EmbedBuilder()
     .setTitle(`Atualização — ${tituloGeral}`)
     .setColor(cor)
@@ -3265,6 +3303,37 @@ function iaTicketDisponivel() {
   const groqOk = Boolean(GROQ_API_KEY) && agora >= groqIndisponivelAte;
   const geminiOk = Boolean(GEMINI_API_KEY) && agora >= geminiIndisponivelAte;
   return groqOk || geminiOk;
+}
+
+// Trava do !assumir: o Admin que assumiu continua falando; o cargo Admin passa a só LER o canal.
+async function aplicarTravaAssumir(canal, adminId) {
+  // 1º o Admin que assumiu (permissão de membro vence a do cargo)
+  await canal.permissionOverwrites.edit(adminId, {
+    ViewChannel: true,
+    SendMessages: true,
+    ReadMessageHistory: true
+  });
+  // 2º o cargo Admin vira somente leitura
+  await canal.permissionOverwrites.edit(ID_CARGO_ADMIN, {
+    ViewChannel: true,
+    ReadMessageHistory: true,
+    SendMessages: false,
+    AddReactions: false
+  });
+}
+
+// Trava do !soltar: devolve ao cargo Admin a permissão de falar e remove o acesso extra de quem assumiu.
+async function removerTravaAssumir(canal, adminId, donoTicketId) {
+  await canal.permissionOverwrites.edit(ID_CARGO_ADMIN, {
+    ViewChannel: true,
+    ReadMessageHistory: true,
+    SendMessages: true,
+    AddReactions: null
+  });
+  // Não remove o acesso do Dono nem do autor do ticket (eles já tinham permissão própria na criação).
+  if (adminId && adminId !== ID_DONO && adminId !== donoTicketId) {
+    await canal.permissionOverwrites.delete(adminId).catch(() => {});
+  }
 }
 
 function normalizarNomeMencao(txt) {
@@ -5288,6 +5357,24 @@ client.on('messageCreate', async message => {
     }
 
     const dados = ticketData(message.channel.id, message.author.id);
+    const anterior = dados.assumidoPor;
+
+    // Ticket já assumido por outro Admin: só o Dono pode assumir por cima.
+    if (anterior && anterior.id !== message.author.id && !isOwner(message.author.id)) {
+      return message.reply(`🔒 Este ticket já foi assumido por **${anterior.tag}**. Só ele (ou o Dono) pode usar \`!soltar\`.`);
+    }
+
+    try {
+      await aplicarTravaAssumir(message.channel, message.author.id);
+      // Se o Dono assumiu por cima, tira o acesso extra do Admin anterior.
+      if (anterior && anterior.id !== message.author.id && anterior.id !== ID_DONO && anterior.id !== dados.userId) {
+        await message.channel.permissionOverwrites.delete(anterior.id).catch(() => {});
+      }
+    } catch (error) {
+      logErro('ASSUMIR', 'Falha ao aplicar a trava de leitura no ticket:', error);
+      return message.reply('<:32687:1581064136744509641> Não consegui travar o canal. Confira se o bot tem **Gerenciar Canais** e **Gerenciar Permissões** neste ticket.');
+    }
+
     dados.assumidoPor = {
       id: message.author.id,
       tag: message.author.tag,
@@ -5308,7 +5395,7 @@ client.on('messageCreate', async message => {
       0x3498db
     );
 
-    return message.reply(`🧑‍💻 Ticket assumido por **${message.author.tag}**.`);
+    return message.reply(`🧑‍💻 Ticket assumido por **${message.author.tag}**. Os outros administradores agora só podem **ler** este canal.`);
   }
 
   if (comando === '!soltar') {
@@ -5318,6 +5405,20 @@ client.on('messageCreate', async message => {
     }
 
     const dados = ticketData(message.channel.id, message.author.id);
+    const atual = dados.assumidoPor;
+
+    // Só quem assumiu (ou o Dono) pode soltar.
+    if (atual && atual.id !== message.author.id && !isOwner(message.author.id)) {
+      return message.reply(`🔒 Este ticket foi assumido por **${atual.tag}**. Só ele (ou o Dono) pode usar \`!soltar\`.`);
+    }
+
+    try {
+      await removerTravaAssumir(message.channel, atual?.id || null, dados.userId);
+    } catch (error) {
+      logErro('SOLTAR', 'Falha ao remover a trava de leitura do ticket:', error);
+      return message.reply('<:32687:1581064136744509641> Não consegui destravar o canal. Confira se o bot tem **Gerenciar Canais** e **Gerenciar Permissões** neste ticket.');
+    }
+
     dados.assumidoPor = null;
     dados.status = 'aberto';
 
@@ -5334,7 +5435,7 @@ client.on('messageCreate', async message => {
       0x95a5a6
     );
 
-    return message.reply(`🔓 Você liberou este ticket para outros administradores.`);
+    return message.reply(`🔓 Você liberou este ticket. Qualquer administrador volta a poder falar ou usar \`!assumir\`.`);
   }
 
   if (comando === '!prioridade') {
