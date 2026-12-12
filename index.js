@@ -1968,7 +1968,8 @@ function montarTranscriptTexto({ canal, dados, mensagens, truncado, fechadoPor, 
 }
 
 async function validarAberturaTicket(guild, member) {
-  if (!atendimentoAberto()) {
+  // Bypass: Admins (cargo Admin) e Dono podem abrir tickets fora do horário de atendimento.
+  if (!atendimentoAberto() && !isAdmin(member, member.id)) {
     return {
       ok: false,
       mensagem: `<a:32715:1581066274547568831> **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`
@@ -4070,7 +4071,8 @@ client.on('messageCreate', async message => {
 
       logConsole('ARCLO', `Solicitação recebida de ${member.user.tag}`);
 
-      if (!atendimentoAberto()) {
+      // Bypass: Admins (cargo Admin) e Dono podem abrir tickets fora do horário de atendimento.
+      if (!atendimentoAberto() && !isAdmin(member, member.id)) {
         await member
           .send(`<a:32715:1581066274547568831> **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`)
           .catch(() => {});
