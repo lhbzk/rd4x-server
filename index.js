@@ -672,7 +672,7 @@ async function encerrarAcessoBooster(discordId, motivo = 'boost_ended') {
   const user = await client.users.fetch(discordId).catch(() => null);
   if (user) {
     await user.send(
-      '⚠️ Seu impulso no servidor foi encerrado e o benefício Booster do RD4X Hub foi desativado. ' +
+      '<:32700:1581055878495346769> Seu impulso no servidor foi encerrado e o benefício Booster do RD4X Hub foi desativado. ' +
       'Se voltar a impulsionar o servidor, poderá ativá-lo novamente.'
     ).catch(() => {});
   }
@@ -793,7 +793,7 @@ function buscarUsuarioVipPorDiscord(discordId) {
   return encontrados;
 }
 
-function construirCardVipCliente(nickReal, dados, titulo = '💎 Carteirinha VIP — RD4X Hub') {
+function construirCardVipCliente(nickReal, dados, titulo = '<:32676:1581061968247136317> Carteirinha VIP — RD4X Hub') {
   const validade = dados.expiraEm === 'perm'
     ? '♾️ Permanente'
     : Number(dados.expiraEm) > Date.now()
@@ -808,7 +808,7 @@ function construirCardVipCliente(nickReal, dados, titulo = '💎 Carteirinha VIP
       `**Plano:** VIP Premium\n` +
       `**Validade:** ${validade}`
     )
-    .setFooter({ text: 'RD4X Hub • Consulte a equipe para suporte' })
+    .setFooter({ text: 'Rd4X Hub • Consulte a equipe para suporte' })
     .setTimestamp();
 }
 
@@ -825,7 +825,7 @@ async function notificarSuspeitaHWID(nick, hwidTentativa, hwidRegistrado, ip = '
   else { logThrottle.set(chave, { at: Date.now(), count: 1 }); const mascarar = v => { const x=String(v||''); return x.length<=8 ? '****' : `${x.slice(0,4)}***${x.slice(-3)}`; }; incident('hwid_mismatch', 'high', { nick: mascarar(nick), hwidTentativa: mascarar(hwidTentativa), hwidRegistrado: mascarar(hwidRegistrado) }); }
 
   await enviarLogDiscord({
-    titulo: '🚨 Alerta de Segurança — HWID Incompatível',
+    titulo: '<a:32672:1581063891759136808> Alerta de Segurança — HWID Incompatível',
     descricao: 'Tentativa de uso do painel em outro aparelho foi bloqueada automaticamente.',
     cor: 0xff0000,
     campos: [
@@ -964,7 +964,7 @@ const verificarWhitelist = async (req, res) => {
   const idNorm = BigInt(userId).toString();
   if (blacklist.has(idNorm.toLowerCase()) || blacklist.has(hwid.toLowerCase()) || (nick && blacklist.has(nick.toLowerCase()))) {
     logConsole('WHITELIST', `Bloqueio blacklist userId=${idNorm} hwid=${hwid.slice(0,4)}***`);
-    await enviarLogDiscord({ titulo: '⛔ Tentativa de Acesso — Blacklist', cor: 0x111111, campos: [{ name: 'Roblox UserId', value: `\`${idNorm}\`` }, { name: 'HWID', value: `\`${hwid.slice(0,4)}***\`` }] });
+    await enviarLogDiscord({ titulo: '<:32687:1581064136744509641> Tentativa de Acesso — Blacklist', cor: 0x111111, campos: [{ name: 'Roblox UserId', value: `\`${idNorm}\`` }, { name: 'HWID', value: `\`${hwid.slice(0,4)}***\`` }] });
     return falha('Usuário na blacklist.', { blacklisted: true });
   }
   if (isCreator) {
@@ -1971,7 +1971,7 @@ async function validarAberturaTicket(guild, member) {
   if (!atendimentoAberto()) {
     return {
       ok: false,
-      mensagem: `🌙 **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`
+      mensagem: `<a:32715:1581066274547568831> **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`
     };
   }
 
@@ -1981,14 +1981,14 @@ async function validarAberturaTicket(guild, member) {
   if (ultimo && restante > 0) {
     return {
       ok: false,
-      mensagem: `⏳ Aguarde **${Math.ceil(restante / 1000)} segundos** para abrir outro ticket.`
+      mensagem: `<a:32717:1581066813415104742> Aguarde **${Math.ceil(restante / 1000)} segundos** para abrir outro ticket.`
     };
   }
 
   if (blacklist.has(String(member.user.username).toLowerCase()) || blacklist.has(String(member.id).toLowerCase())) {
     return {
       ok: false,
-      mensagem: '❌ Você está bloqueado de abrir tickets.'
+      mensagem: '<:32687:1581064136744509641> Você está bloqueado de abrir tickets.'
     };
   }
 
@@ -1998,7 +1998,7 @@ async function validarAberturaTicket(guild, member) {
   if (existente) {
     return {
       ok: false,
-      mensagem: `❌ Você já possui um ticket aberto: ${existente}`
+      mensagem: `<:32687:1581064136744509641> Você já possui um ticket aberto: ${existente}`
     };
   }
 
@@ -2066,23 +2066,23 @@ async function executarAberturaTicket(guild, member, parentCategory, modalidade,
   if (!iaTicketDisponivel()) {
     const mensagensModalidade = {
       compras:
-        `💳 **Sistema de Compras**\n\n` +
-        `Para adquirir seu Painel Admin, envie o PIX para:\n` +
+        `<:32694:1581055143624056923> **Compras**\n\n` +
+        `Ticket - Compras\n\n(Mande qualquer coisa no canal para suporte com IA)\nAntes de realizar o pagamento, confira o valor do Plano!\n\nAdquira seu Painel Admin enviando seu pix para\n` +
         `\`${CHAVE_PIX}\`\n\n` +
-        `Depois informe seu **nick do Roblox**, **plano/duração** e envie o **comprovante de pagamento**.`,
+        `Depois mande seu Comprovante, Nick do Roblox e confirmação do valor.\nApós isso, aguarde a análise dos Administradores\n`,
 
       reports:
-        `🚨 **Sistema de Reports**\n\n` +
-        `Descreva detalhadamente sua denúncia.\n\n` +
-        `Informe o usuário envolvido, explique o ocorrido e envie provas, como imagens ou vídeos, se possível.`,
+        `<a:32672:1581063891759136808> **Reports**\n\n` +
+        `Ticket - Reports\n\n(Mande qualquer coisa no canal para suporte com IA)\nPara reportar um player ou Admin, mande nickname, menção (etc)` +
+        `Informe o usuário envolvido, explique a situação, mande provas se possível e aguarde análise dos Administradores.`,
 
       reclamacoes:
-        `⚠️ **Reclamações**\n\n` +
+        `<:32700:1581055878495346769> **Reclamações**\n\n` +
         `Conte detalhadamente o motivo da sua reclamação.\n\n` +
-        `Explique o que aconteceu e envie imagens ou outras evidências, caso tenha.`,
+        `Explique o que aconteceu e envie imagens ou outras evidências, caso tenha. Caso ache algum Bug no script, denuncie aqui.`,
 
       geral:
-        `💬 **Atendimento Geral**\n\n` +
+        `<:32719:1581070152777211907> **Atendimento Geral**\n\n` +
         `Olá! Como podemos ajudar?\n\n` +
         `Descreva sua dúvida ou solicitação para que nossa equipe possa atendê-lo.`
     };
@@ -2104,7 +2104,7 @@ async function executarAberturaTicket(guild, member, parentCategory, modalidade,
     channel.id,
     nomeCanal,
     `<@${member.id}>`,
-    `🟢 Ticket criado pelo cliente (Categoria: **${modalidade}**)${termsAccepted ? ' após aceitar os termos' : ''}.`,
+    `<a:32668:1581042709832011836> Ticket criado pelo cliente (Categoria: **${modalidade}**)${termsAccepted ? ' após aceitar os termos' : ''}.`,
     0xff0033
   );
 
@@ -2254,7 +2254,7 @@ async function fecharTicket(
     logConsole('TICKET', `${nomeCanal} encerrado. Avaliação: ${resultadoAvaliacao}.`);
 
     await canal
-      .send(`✓ Transcript salvo. Este canal será excluído em ${TICKET_DELAY_EXCLUSAO_SEG} segundos.`)
+      .send(`<a:32668:1581042709832011836> Transcript salvo. Este canal será excluído em ${TICKET_DELAY_EXCLUSAO_SEG} segundos.`)
       .catch(() => {});
 
     setTimeout(async () => {
@@ -2273,7 +2273,7 @@ async function fecharTicket(
     ticketsFechando.delete(canal.id);
     logErro('TICKET', `Erro ao finalizar fechamento de ${nomeCanal}:`, erro);
     await canal
-      .send('✗ Ocorreu um erro ao finalizar o fechamento. O transcript foi salvo, tente novamente.')
+      .send('<:32687:1581064136744509641> Ocorreu um erro ao finalizar o fechamento. O transcript foi salvo, tente novamente.')
       .catch(() => {});
     return { ok: false, erro: 'Erro ao finalizar o fechamento do ticket.' };
   }
@@ -2432,19 +2432,19 @@ async function tratarInteracaoAvaliacao(interaction) {
     interaction.reply({ content: conteudo, ephemeral: true }).catch(() => {});
 
   if (!pendente || !Number.isInteger(nota) || nota < 1 || nota > 5) {
-    await responder('✗ Esta avaliação não está mais disponível (já enviada ou expirada).');
+    await responder('<:32687:1581064136744509641> Esta avaliação não está mais disponível (já enviada ou expirada).');
     return true;
   }
 
   if (pendente.userId !== interaction.user.id) {
-    await responder('✗ Apenas quem abriu o ticket pode enviar esta avaliação.');
+    await responder('<:32687:1581064136744509641> Apenas quem abriu o ticket pode enviar esta avaliação.');
     return true;
   }
 
   if (Date.now() > Number(pendente.expiraEm)) {
     delete db.avaliacoesPendentes[token];
     saveDB();
-    await responder('✗ Esta avaliação expirou.');
+    await responder('<:32687:1581064136744509641> Esta avaliação expirou.');
     return true;
   }
 
@@ -2543,12 +2543,12 @@ function construirEmbedPainelStatus({ offline = false } = {}) {
 
   if (!gatewayOk) {
     cor = 0xe74c3c;
-    textoBot = '🔴  Offline';
+    textoBot = '<:32722:1581078477942296626>  Offline';
     textoSistema = '✗  Indisponível';
     textoAtendimento = '✗  Indisponível';
     textoUptime = '—';
   } else {
-    textoBot = '🟢  Online';
+    textoBot = '<:32723:1581078503363969098>  Online';
     textoUptime = formatarDuracaoMs(process.uptime() * 1000);
 
     if (modoManutencao) {
@@ -2556,12 +2556,12 @@ function construirEmbedPainelStatus({ offline = false } = {}) {
       textoSistema = '◆  Em manutenção';
     } else {
       cor = 0x2ecc71;
-      textoSistema = '✓  Operacional';
+      textoSistema = 'Operacional';
     }
 
     textoAtendimento = atendimentoAberto()
-      ? `✓  Aberto\n\`${textoHorarioAtendimento()}\``
-      : `✗  Fechado\n\`${textoHorarioAtendimento()}\``;
+      ? `<a:32668:1581042709832011836>  Aberto\n\`${textoHorarioAtendimento()}\``
+      : `<:32687:1581064136744509641>  Fechado\n\`${textoHorarioAtendimento()}\``;
   }
 
   const minutos = Math.max(1, Math.round(STATUS_DEFASAGEM_SEG / 60));
@@ -2691,12 +2691,12 @@ client.once('ready', async () => {
   logConsole('DISCORD', `Servidores conectados: ${client.guilds.cache.size}`);
 
   await enviarLogDiscord({
-    titulo: '🟢 RD4X Bot Iniciado',
+    titulo: '<a:32668:1581042709832011836> Nyx Vip Iniciada',
     description: `Conectado como **${client.user.tag}**.\nServidor web ativo na porta \`${port}\`.`,
     cor: 0x00ff88,
     campos: [
-      { name: '💎 Clientes VIP', value: `\`${usuariosLiberados.size}\``, inline: true },
-      { name: '🎫 Tickets Ativos', value: `\`${ticketsAtivos.size}\``, inline: true },
+      { name: '<:32676:1581061968247136317> Clientes VIP', value: `\`${usuariosLiberados.size}\``, inline: true },
+      { name: '<:32690:1581051944619876435> Tickets Ativos', value: `\`${ticketsAtivos.size}\``, inline: true },
       { name: '🎮 Execuções Totais', value: `\`${totalExecucoesGlobais}\``, inline: true }
     ]
   });
@@ -2794,10 +2794,10 @@ client.once('ready', async () => {
 
     setInterval(() => {
       const lista = [
-        { name: modoManutencao ? '🔧 Em Manutenção' : 'RD4X Hub | Tickets 🎫', type: 0 },
-        { name: `${usuariosLiberados.size} Clientes VIP 💎`, type: 3 },
+        { name: modoManutencao ? '<:32703:1581057288427544647> Em Manutenção' : 'RD4X Hub | Tickets <:32700:1581055878495346769>', type: 0 },
+        { name: `${usuariosLiberados.size} Clientes VIP <:32676:1581061968247136317>`, type: 3 },
         { name: `${totalExecucoesGlobais} Execuções 🎮`, type: 0 },
-        { name: '!ajuda | Suporte 🎫', type: 2 }
+        { name: '!ajuda | Suporte <:32700:1581055878495346769>', type: 2 }
       ];
 
       client.user.setActivity(lista[i].name, { type: lista[i].type });
@@ -2821,9 +2821,9 @@ client.once('ready', async () => {
               if (user) {
                 await user
                   .send(
-                    `🚨 **Último Aviso de Expiração (12h) — RD4X Hub**\n\n` +
+                    `<a:32672:1581063891759136808> **Último Aviso de Expiração (12h) — RD4X Hub**\n\n` +
                     `Seu acesso VIP para **${nick}** expira em menos de **12 horas**!\n` +
-                    `🎁 Renove antes do vencimento e ganhe **+2 dias de bônus** automaticamente.`
+                    `<:32724:1581079731682541679> Renove antes do vencimento e ganhe **+2 dias de bônus** automaticamente.`
                   )
                   .catch(() => {});
               }
@@ -2839,7 +2839,7 @@ client.once('ready', async () => {
               if (user) {
                 await user
                   .send(
-                    `⚠️ **Aviso de Expiração — RD4X Hub**\n\n` +
+                    `<:32700:1581055878495346769> **Aviso de Expiração — RD4X Hub**\n\n` +
                     `Seu painel VIP para **${nick}** expira em menos de 48 horas. ` +
                     `Abra um ticket para renovar.`
                   )
@@ -2848,7 +2848,7 @@ client.once('ready', async () => {
             }
 
             await enviarLogDiscord({
-              titulo: '⏳ Aviso de Expiração Enviado (48h)',
+              titulo: '<a:32717:1581066813415104742> Aviso de Expiração Enviado (48h)',
               description: `O cliente **${nick}** (${dados.discordId ? `<@${dados.discordId}>` : 'Sem Discord'}) foi notificado.`,
               cor: 0xf1c40f
             });
@@ -2869,10 +2869,10 @@ client.once('ready', async () => {
             audit('SYSTEM', 'expiration', nick);
 
             await enviarLogDiscord({
-              titulo: '⌛ Plano VIP Expirado e Removido',
+              titulo: '<a:32717:1581066813415104742> Plano VIP Expirado e Removido',
               cor: 0xe74c3c,
               campos: [
-                { name: '👤 Nick Roblox', value: `\`${nick}\``, inline: true },
+                { name: ' Nick Roblox', value: `\`${nick}\``, inline: true },
                 {
                   name: '🆔 Discord',
                   value: dados.discordId ? `<@${dados.discordId}>` : '`Não vinculado`',
@@ -4002,13 +4002,13 @@ client.on('messageCreate', async message => {
 
       if (!atendimentoAberto()) {
         await member
-          .send(`🌙 **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`)
+          .send(`<a:32715:1581066274547568831> **Atendimento encerrado.** Funcionamento: **${textoHorarioAtendimento()}**.`)
           .catch(() => {});
         return;
       }
 
       if (blacklist.has(String(member.user.username).toLowerCase()) || blacklist.has(String(member.id).toLowerCase())) {
-        await member.send('❌ Você está bloqueado de abrir tickets.').catch(() => {});
+        await member.send('<:32687:1581064136744509641> Você está bloqueado de abrir tickets.').catch(() => {});
         return;
       }
 
@@ -4185,12 +4185,12 @@ client.on('messageCreate', async message => {
 
   if (comando === '!check') {
     if (!admin) {
-      return message.reply('❌ Sem permissão.');
+      return message.reply('<:32687:1581064136744509641> Sem permissão.');
     }
 
     const nickBuscado = args.slice(1).join(' ').trim();
     if (!nickBuscado) {
-      return message.reply('⚠️ Use `!check [nick do Roblox]`');
+      return message.reply('<:32700:1581055878495346769> Use `!check [nick do Roblox]`');
     }
 
     const msgAguarde = await message.reply(
@@ -4199,7 +4199,7 @@ client.on('messageCreate', async message => {
 
     const embedCheck = await construirEmbedCheck(nickBuscado);
     if (!embedCheck) {
-      return msgAguarde.edit(`❌ Nenhum player encontrado para **${nickBuscado}**.`);
+      return msgAguarde.edit(`<:32687:1581064136744509641> Nenhum player encontrado para **${nickBuscado}**.`);
     }
 
     return msgAguarde.edit({
@@ -4210,7 +4210,7 @@ client.on('messageCreate', async message => {
 
   if (comando === '!admin_help' || comando === '!adminhelp') {
     if (!admin) {
-      return message.reply('❌ Apenas administradores do RD4X podem usar este comando!');
+      return message.reply('<:32687:1581064136744509641> Apenas administradores do RD4X podem usar este comando!');
     }
 
     const embed = new EmbedBuilder()
@@ -4218,12 +4218,12 @@ client.on('messageCreate', async message => {
       .setColor(0xff0033)
       .addFields(
         {
-          name: '🎫 Tickets',
+          name: '<:32690:1581051944619876435> Tickets',
           value:
             '`!painel` • `!fechar` • `!suporte` • `!conceder vinc @membro nick` • `!sethwid [nick] [hwid]` • `!confirmarliberacoes @admin` • `!assumir` • `!soltar` • `!tickets` • `!addmembro` • `!remmembro` • `!renomear` • `!notas`'
         },
         {
-          name: '💎 Clientes & VIP',
+          name: '<:32676:1581061968247136317> Clientes & VIP',
           value:
             '`!liberar` • `!renovar` • `!transferir` • `!retirarpainel` • `!rBoost` • `!DelBoost` • `!status` • `!tempo` • `!info` • `!clientes` • `!expirando` • `!check`'
         },
@@ -4237,11 +4237,11 @@ client.on('messageCreate', async message => {
           value: '`!prioridade` • `!tag` • `!nota` • `!resumo`'
         },
         {
-          name: '📢 Comunicação & Moderação',
+          name: '<:32696:1581056402732879883> Comunicação & Moderação',
           value: '`!anuncio` • `!dm` • `!limpar` • `!sorteio` • `!enquete`'
         },
         {
-          name: '👑 Exclusivo do Dono',
+          name: '<a:32664:1581042750869082224> Exclusivo do Dono',
           value: '`!financeiro` • `!manutencao` • `!backup`'
         }
       )
@@ -4252,7 +4252,7 @@ client.on('messageCreate', async message => {
 
   if (comando === '!financeiro' || comando === '!vendas') {
     if (!isOwner(message.author.id)) {
-      return message.reply('❌ Este comando é exclusivo do Dono.');
+      return message.reply('<:32687:1581064136744509641> Este comando é exclusivo do Dono.');
     }
 
     const total = historicoVendas.reduce((a, v) => a + Number(v.valor || 0), 0);
@@ -4274,13 +4274,13 @@ client.on('messageCreate', async message => {
           .setTitle('📈 RD4X — Painel Financeiro')
           .setColor(0xff0033)
           .addFields(
-            { name: '💎 Clientes ativos', value: String(usuariosLiberados.size), inline: true },
+            { name: '<:32690:1581051944619876435> Clientes ativos', value: String(usuariosLiberados.size), inline: true },
             { name: '🎮 Execuções', value: String(totalExecucoesGlobais), inline: true },
             { name: '💰 Faturamento bruto', value: `R$ ${total.toFixed(2)}`, inline: true },
             { name: '📦 Vendas totais', value: String(historicoVendas.length), inline: true },
             { name: '📊 Ticket médio', value: `R$ ${ticketMedio.toFixed(2)}`, inline: true },
-            { name: '🚫 Blacklist', value: String(blacklist.size), inline: true },
-            { name: '🧾 Últimas 5 movimentações', value: ultimas, inline: false }
+            { name: '<:32687:1581064136744509641> Blacklist', value: String(blacklist.size), inline: true },
+            { name: '<:32696:1581056402732879883> Últimas 5 movimentações', value: ultimas, inline: false }
           )
           .setTimestamp()
       ]
@@ -4289,13 +4289,13 @@ client.on('messageCreate', async message => {
 
   if (comando === '!manutencao') {
     if (!isOwner(message.author.id)) {
-      return message.reply('❌ Este comando é exclusivo do Dono.');
+      return message.reply('<:32687:1581064136744509641> Este comando é exclusivo do Dono.');
     }
 
     const acao = (args[1] || '').toLowerCase();
     if (!['on', 'off'].includes(acao)) {
       return message.reply(
-        `⚠️ Status atual: **${modoManutencao ? 'ATIVADA' : 'DESATIVADA'}**.\nUse \`!manutencao on [motivo]\` ou \`!manutencao off\`.`
+        `<:32700:1581055878495346769> Status atual: **${modoManutencao ? 'ATIVADA' : 'DESATIVADA'}**.\nUse \`!manutencao on [motivo]\` ou \`!manutencao off\`.`
       );
     }
 
@@ -4311,22 +4311,22 @@ client.on('messageCreate', async message => {
     atualizarPainelStatus().catch(() => {});
 
     await enviarLogDiscord({
-      titulo: modoManutencao ? '🔧 Modo Manutenção ATIVADO' : '✅ Modo Manutenção DESATIVADO',
+      titulo: modoManutencao ? '<:32703:1581057288427544647> Modo Manutenção ATIVADO' : '✅ Modo Manutenção DESATIVADO',
       description: modoManutencao ? `**Motivo:** ${motivoManutencao}` : 'O acesso ao hub foi normalizado.',
       cor: modoManutencao ? 0xe67e22 : 0x2ecc71,
-      campos: [{ name: '👑 Alterado por', value: `${message.author}`, inline: true }]
+      campos: [{ name: '<a:32664:1581042750869082224> Alterado por', value: `${message.author}`, inline: true }]
     });
 
     return message.reply(
       modoManutencao
-        ? `🔧 Modo manutenção **ATIVADO**.\nMotivo: **${motivoManutencao}**`
-        : '✅ Modo manutenção **DESATIVADO**. Todos os clientes podem acessar novamente.'
+        ? `<:32703:1581057288427544647> Modo manutenção **ATIVADO**.\nMotivo: **${motivoManutencao}**`
+        : '<a:32668:1581042709832011836> Modo manutenção **DESATIVADO**. Todos os clientes podem acessar novamente.'
     );
   }
 
   if (comando === '!backup') {
     if (!isOwner(message.author.id)) {
-      return message.reply('❌ Este comando é exclusivo do Dono.');
+      return message.reply('<:32687:1581064136744509641> Este comando é exclusivo do Dono.');
     }
 
     try {
@@ -4349,7 +4349,7 @@ client.on('messageCreate', async message => {
         titulo: '💾 Backup Manual do Banco Realizado',
         cor: 0x3498db,
         campos: [
-          { name: '👑 Solicitante', value: `${message.author}`, inline: true },
+          { name: '<a:32664:1581042750869082224> Solicitante', value: `${message.author}`, inline: true },
           { name: '📁 Arquivo', value: `\`${backupFileName}\``, inline: true }
         ]
       });
@@ -4358,13 +4358,13 @@ client.on('messageCreate', async message => {
       return message.reply({ content: dm ? '💾 Backup enviado por mensagem privada.' : '❌ Não consegui enviar o backup por DM.' });
     } catch (err) {
       logErro('BACKUP', 'Erro ao gerar backup:', err);
-      return message.reply('❌ Falha ao gerar o backup do banco de dados.');
+      return message.reply('<:32687:1581064136744509641> Falha ao gerar o backup do banco de dados.');
     }
   }
 
   if (comando === '!logs') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const filtro = args[1] && !/^\d+$/.test(args[1]) ? args[1].toLowerCase() : null;
@@ -4406,17 +4406,17 @@ client.on('messageCreate', async message => {
 
   if (comando === '!info') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const nick = args[1];
     if (!nick) {
-      return message.reply('⚠️ Use `!info [nick]`');
+      return message.reply('<:32700:1581055878495346769> Use `!info [nick]`');
     }
 
     const achado = buscarUsuarioVip(nick);
     if (!achado) {
-      return message.reply(`❌ **${nick}** não está cadastrado como VIP.`);
+      return message.reply(`<:32687:1581064136744509641> **${nick}** não está cadastrado como VIP.`);
     }
 
     const { chave: nickReal, dados } = achado;
@@ -4426,7 +4426,7 @@ client.on('messageCreate', async message => {
         : `${formatarDuracaoMs(Number(dados.expiraEm) - Date.now())} (<t:${Math.floor(Number(dados.expiraEm) / 1000)}:R>)`;
 
     const embed = new EmbedBuilder()
-      .setTitle(`💎 Ficha do Cliente VIP — ${nickReal}`)
+      .setTitle(`<:32676:1581061968247136317> Ficha do Cliente VIP — ${nickReal}`)
       .setColor(0xd4af37)
       .addFields(
         { name: '👤 Nick Roblox', value: `\`${nickReal}\``, inline: true },
@@ -4453,7 +4453,7 @@ client.on('messageCreate', async message => {
 
   if (comando === '!clientes') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32700:1581055878495346769> Sem permissão!');
     }
 
     if (usuariosLiberados.size === 0) {
@@ -4476,7 +4476,7 @@ client.on('messageCreate', async message => {
       });
 
     const embed = new EmbedBuilder()
-      .setTitle(`💎 Clientes VIP Ativos (${usuariosLiberados.size})`)
+      .setTitle(`<:32676:1581061968247136317> Clientes VIP Ativos (${usuariosLiberados.size})`)
       .setColor(0xd4af37)
       .setDescription(lista.join('\n'))
       .setFooter({
@@ -4489,7 +4489,7 @@ client.on('messageCreate', async message => {
 
   if (comando === '!expirando') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32700:1581055878495346769> Sem permissão!');
     }
 
     const agora = Date.now();
@@ -4502,7 +4502,7 @@ client.on('messageCreate', async message => {
       .sort((a, b) => a.restante - b.restante);
 
     if (proximos.length === 0) {
-      return message.reply('✅ Nenhum cliente VIP expira nas próximas 48 horas.');
+      return message.reply('<a:32668:1581042709832011836> Nenhum cliente VIP expira nas próximas 48 horas.');
     }
 
     const linhas = proximos.map(
@@ -4525,7 +4525,7 @@ client.on('messageCreate', async message => {
 
   if (comando === '!renovar') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const tempo = (args[1] || '').toLowerCase();
@@ -4534,19 +4534,19 @@ client.on('messageCreate', async message => {
 
     if (!tempo || !nick) {
       return message.reply(
-        '⚠️ Use `!renovar [tempo] [nick] [valor_opcional]` (ex: `!renovar 30d Player123 15`)'
+        '<:32700:1581055878495346769> Use `!renovar [tempo] [nick] [valor_opcional]` (ex: `!renovar 30d Player123 15`)'
       );
     }
 
     const achado = buscarUsuarioVip(nick);
     if (!achado) {
-      return message.reply(`❌ **${nick}** não possui cadastro VIP. Use \`!liberar\` para cadastrar.`);
+      return message.reply(`<:32687:1581064136744509641> **${nick}** não possui cadastro VIP. Use \`!liberar\` para cadastrar.`);
     }
 
     const { chave: nickReal, dados } = achado;
     const duracaoParsed = parseTempoParaMs(tempo);
     if (!duracaoParsed) {
-      return message.reply('⚠️ Tempo inválido. Exemplos: `7d`, `15d`, `1m`, `perm`.');
+      return message.reply('<:32700:1581055878495346769> Tempo inválido. Exemplos: `7d`, `15d`, `1m`, `perm`.');
     }
 
     let novoExpiraEm;
@@ -4602,26 +4602,26 @@ client.on('messageCreate', async message => {
     }
 
     return message.reply(
-      `✅ Plano VIP de **${nickReal}** renovado por **${tempo}**` +
+      `<a:32668:1581042709832011836> Plano VIP de **${nickReal}** renovado por **${tempo}**` +
       `${ganhouBonus ? ' + **2 dias de bônus** por renovação antecipada! 🎁' : '!'}`
     );
   }
 
   if (comando === '!transferir') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const nickAntigo = args[1];
     const nickNovo = args[2];
 
     if (!nickAntigo || !nickNovo) {
-      return message.reply('⚠️ Use `!transferir [nick_antigo] [nick_novo]`');
+      return message.reply('<:32700:1581055878495346769> Use `!transferir [nick_antigo] [nick_novo]`');
     }
 
     const achado = buscarUsuarioVip(nickAntigo);
     if (!achado) {
-      return message.reply(`❌ Nenhum cadastro VIP encontrado para **${nickAntigo}**.`);
+      return message.reply(`<:32687:1581064136744509641> Nenhum cadastro VIP encontrado para **${nickAntigo}**.`);
     }
 
     const { chave: chaveAntiga, dados } = achado;
@@ -4655,31 +4655,31 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!sethwid') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     const nick = String(args[1] || '').trim(); const hwid = String(args[2] || '').trim();
     if (!/^[A-Za-z0-9_]{3,20}$/.test(nick) || !/^[A-Za-z0-9._:-]{8,128}$/.test(hwid)) return message.reply('⚠️ Use `!sethwid [nick] [hwid]` com o HWID informado pelo próprio cliente.');
     const vip = buscarUsuarioVip(nick);
     if (vip) { vip.dados.hwid = hwid; vip.dados.hwidBoundAt = new Date().toISOString(); vip.dados.hwidResetAt = null; usuariosLiberados.set(vip.chave, vip.dados); syncDB(); audit(message.author.tag, 'hwid_admin_bound', vip.chave, { hwid: `${hwid.slice(0,4)}***` }); return message.reply(`✅ HWID vinculado ao VIP **${vip.chave}**.`); }
     const booster = Object.entries(db.boosterAccess || {}).find(([,a]) => a && String(a.nick || '').toLowerCase() === nick.toLowerCase());
     if (booster) { booster[1].hwid = hwid; booster[1].hwidBoundAt = new Date().toISOString(); saveDB(); audit(message.author.tag, 'booster_hwid_admin_bound', booster[0], { hwid: `${hwid.slice(0,4)}***` }); return message.reply(`✅ HWID vinculado ao Booster **${nick}**.`); }
-    return message.reply('❌ Nick VIP/Booster não encontrado.');
+    return message.reply('<:32687:1581064136744509641> Nick VIP/Booster não encontrado.');
   }
 
   if (comando === '!resetarhwid') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const nick = args[1];
     if (!nick) {
-      return message.reply('⚠️ Use `!resetarhwid [nick]`');
+      return message.reply('<:32700:1581055878495346769> Use `!resetarhwid [nick]`');
     }
 
     const achado = buscarUsuarioVip(nick);
     if (!achado) {
       const booster = Object.entries(db.boosterAccess || {}).find(([, a]) => a && String(a.nick || '').toLowerCase() === String(nick).toLowerCase());
       if (booster) { booster[1].hwid = 'LIVRE'; booster[1].hwidResetAt = new Date().toISOString(); saveDB(); audit(message.author.tag, 'booster_reset_hwid', nick); return message.reply(`🔄 HWID do Booster **${nick}** resetado. A equipe deve confirmar o novo HWID com ` + '`!sethwid [nick] [hwid]`' + ` antes do próximo acesso.`); }
-      return message.reply(`❌ **${nick}** não possui cadastro ativo.`);
+      return message.reply(`<:32687:1581064136744509641> **${nick}** não possui cadastro ativo.`);
     }
 
     const { chave: nickReal, dados } = achado;
@@ -4708,19 +4708,19 @@ client.on('messageCreate', async message => {
 
   if (comando === '!escudo') {
     if (!admin) {
-      return message.reply('❌ Apenas administradores podem ativar ou desativar o Escudo Anti-Target!');
+      return message.reply('<:32687:1581064136744509641> Apenas administradores podem ativar ou desativar o Escudo Anti-Target!');
     }
 
     const nick = args[1];
     const estado = (args[2] || '').toLowerCase();
 
     if (!nick || !['on', 'off'].includes(estado)) {
-      return message.reply('⚠️ Use `!escudo [nick] [on/off]`');
+      return message.reply('<:32700:1581055878495346769> Use `!escudo [nick] [on/off]`');
     }
 
     const achado = buscarUsuarioVip(nick);
     if (!achado) {
-      return message.reply(`❌ **${nick}** não possui cadastro VIP ativo.`);
+      return message.reply(`<:32687:1581064136744509641> **${nick}** não possui cadastro VIP ativo.`);
     }
 
     const { chave: nickReal, dados } = achado;
@@ -4748,14 +4748,14 @@ client.on('messageCreate', async message => {
 
   if (comando === '!blacklist') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const valor = args[1];
     const motivo = args.slice(2).join(' ').trim() || 'Sem motivo especificado';
 
     if (!valor) {
-      return message.reply('⚠️ Use `!blacklist [nick/id] [motivo_opcional]`');
+      return message.reply('<:32700:1581055878495346769> Use `!blacklist [nick/id] [motivo_opcional]`');
     }
 
     blacklist.add(String(valor).trim().toLowerCase());
@@ -4763,7 +4763,7 @@ client.on('messageCreate', async message => {
     syncDB();
 
     await enviarLogDiscord({
-      titulo: '🚫 Adicionado à Blacklist',
+      titulo: '<:32687:1581064136744509641> Adicionado à Blacklist',
       cor: 0x111111,
       campos: [
         { name: '🎯 Alvo', value: `\`${valor}\``, inline: true },
@@ -4772,17 +4772,17 @@ client.on('messageCreate', async message => {
       ]
     });
 
-    return message.reply(`🚫 **${valor}** foi adicionado à blacklist.\nMotivo: *${motivo}*`);
+    return message.reply(`<:32687:1581064136744509641> **${valor}** foi adicionado à blacklist.\nMotivo: *${motivo}*`);
   }
 
   if (comando === '!unblacklist') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const valor = args[1];
     if (!valor) {
-      return message.reply('⚠️ Use `!unblacklist [nick/id]`');
+      return message.reply('<:32700:1581055878495346769> Use `!unblacklist [nick/id]`');
     }
 
     blacklist.delete(String(valor).trim().toLowerCase());
@@ -4790,7 +4790,7 @@ client.on('messageCreate', async message => {
     syncDB();
 
     await enviarLogDiscord({
-      titulo: '✅ Removido da Blacklist',
+      titulo: '<a:32668:1581042709832011836> Removido da Blacklist',
       cor: 0x2ecc71,
       campos: [
         { name: '🎯 Alvo', value: `\`${valor}\``, inline: true },
@@ -4798,16 +4798,16 @@ client.on('messageCreate', async message => {
       ]
     });
 
-    return message.reply(`✅ **${valor}** foi removido da blacklist.`);
+    return message.reply(`<a:32668:1581042709832011836> **${valor}** foi removido da blacklist.`);
   }
 
   if (comando === '!verblacklist') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     if (blacklist.size === 0) {
-      return message.reply('✅ A blacklist está vazia.');
+      return message.reply('<a:32668:1581042709832011836> A blacklist está vazia.');
     }
 
     const itens = [...blacklist].map((item, i) => `**${i + 1}.** \`${item}\``).join('\n');
@@ -4823,13 +4823,13 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!avisar') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
 
     const alvo = message.mentions.users.first();
     const motivo = args.slice(2).join(' ').trim();
 
     if (!alvo || !motivo) {
-      return message.reply('⚠️ Use `!avisar @usuario [motivo]`');
+      return message.reply('<:32700:1581055878495346769> Use `!avisar @usuario [motivo]`');
     }
 
     const listaAtual = avisosUsuarios.get(alvo.id) || [];
@@ -4844,14 +4844,14 @@ client.on('messageCreate', async message => {
 
     await alvo
       .send(
-        `⚠️ **Você recebeu um aviso no servidor RD4X**\n\n` +
+        `<:32700:1581055878495346769> **Você recebeu um aviso no servidor RD4X**\n\n` +
         `**Motivo:** ${motivo}\n` +
         `**Total de avisos:** ${listaAtual.length}`
       )
       .catch(() => {});
 
     await enviarLogDiscord({
-      titulo: '⚠️ Aviso Aplicado a Membro',
+      titulo: '<:32700:1581055878495346769> Aviso Aplicado a Membro',
       cor: 0xf39c12,
       campos: [
         { name: '👤 Usuário', value: `${alvo} (\`${alvo.id}\`)`, inline: true },
@@ -4862,21 +4862,21 @@ client.on('messageCreate', async message => {
     });
 
     return message.reply(
-      `⚠️ Aviso registrado para **${alvo.tag}** (Total: **${listaAtual.length}**).`
+      `<:32700:1581055878495346769> Aviso registrado para **${alvo.tag}** (Total: **${listaAtual.length}**).`
     );
   }
 
   if (comando === '!avisos') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
 
     const alvo = message.mentions.users.first();
     if (!alvo) {
-      return message.reply('⚠️ Use `!avisos @usuario`');
+      return message.reply('<:32700:1581055878495346769> Use `!avisos @usuario`');
     }
 
     const lista = avisosUsuarios.get(alvo.id) || [];
     if (lista.length === 0) {
-      return message.reply(`✅ **${alvo.tag}** não possui avisos registrados.`);
+      return message.reply(`<a:32668:1581042709832011836> **${alvo.tag}** não possui avisos registrados.`);
     }
 
     const desc = lista
@@ -4889,7 +4889,7 @@ client.on('messageCreate', async message => {
     return message.reply({
       embeds: [
         new EmbedBuilder()
-          .setTitle(`⚠️ Avisos de ${alvo.tag} (${lista.length})`)
+          .setTitle(`<:32700:1581055878495346769> Avisos de ${alvo.tag} (${lista.length})`)
           .setColor(0xf39c12)
           .setDescription(desc.slice(0, 4000))
           .setTimestamp()
@@ -4898,25 +4898,25 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!rboost') {
-    if (!admin) return message.reply('❌ Sem permissão.');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão.');
     const nick = String(args[1] || '').trim();
     const member = message.mentions.members.first();
 
     if (!nick || !member) {
-      return message.reply('⚠️ Use `!rBoost [NickRoblox] @membro`.');
+      return message.reply('<:32700:1581055878495346769> Use `!rBoost [NickRoblox] @membro`.');
     }
 
     const acesso = obterAcessoBooster(member.id);
     if (!acesso || acesso.active !== true || acesso.revoked === true) {
-      return message.reply('❌ Esse membro não possui um benefício Booster ativo.');
+      return message.reply('<:32687:1581064136744509641> Esse membro não possui um benefício Booster ativo.');
     }
     if (!usuarioEstaImpulsionando(member)) {
-      return message.reply('❌ O membro não está mais impulsionando o servidor.');
+      return message.reply('<:32687:1581064136744509641> O membro não está mais impulsionando o servidor.');
     }
 
     const vipExistente = buscarUsuarioVip(nick);
     if (vipExistente && String(vipExistente.dados?.discordId || '') !== String(member.id)) {
-      return message.reply('❌ Esse nick já está vinculado a outro acesso VIP.');
+      return message.reply('<:32687:1581064136744509641> Esse nick já está vinculado a outro acesso VIP.');
     }
 
     acesso.nick = nick;
@@ -4930,9 +4930,9 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!delboost') {
-    if (!admin) return message.reply('❌ Sem permissão.');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão.');
     const member = message.mentions.members.first();
-    if (!member) return message.reply('⚠️ Use `!DelBoost @membro`.');
+    if (!member) return message.reply('<:32700:1581055878495346769> Use `!DelBoost @membro`.');
 
     let acesso = obterAcessoBooster(member.id);
     if (!acesso) {
@@ -4959,19 +4959,19 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!confirmarliberacoes') {
-    if (!isOwner(message.author.id)) return message.reply('❌ Apenas o dono pode confirmar.');
+    if (!isOwner(message.author.id)) return message.reply('<:32687:1581064136744509641> Apenas o dono pode confirmar.');
     const alvo = message.mentions.users.first(); if (!alvo) return message.reply('Use `!confirmarliberacoes @admin`.');
     db.massReleaseBlocks = db.massReleaseBlocks || {};
     delete db.massReleaseBlocks[alvo.id];
     db.releaseWindow = (db.releaseWindow || []).filter(item => !(item && typeof item === 'object' && String(item.adminId) === String(alvo.id)));
     audit(message.author.tag, 'mass_release_unblocked', alvo.id);
     syncDB();
-    return message.reply('✅ Liberações do administrador confirmadas e desbloqueadas.');
+    return message.reply('<a:32668:1581042709832011836> Liberações do administrador confirmadas e desbloqueadas.');
   }
 
   if (comando === '!liberar') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const tempo = (args[1] || '').toLowerCase();
@@ -4992,19 +4992,19 @@ client.on('messageCreate', async message => {
 
     if (!tempo || !nick) {
       return message.reply(
-        '⚠️ Use `!liberar [tempo] [nick] [valor]` (ou mencione `@membro` fora de ticket).'
+        '<:32700:1581055878495346769> Use `!liberar [tempo] [nick] [valor]` (ou mencione `@membro` fora de ticket).'
       );
     }
 
     const duracaoParsed = parseTempoParaMs(tempo);
     if (!duracaoParsed) {
-      return message.reply('⚠️ Tempo inválido. Exemplos: `3d`, `12d`, `1m`, `2m`, `perm`.');
+      return message.reply('<:32700:1581055878495346769> Tempo inválido. Exemplos: `3d`, `12d`, `1m`, `2m`, `perm`.');
     }
 
     // SEGURANÇA: bloqueia novas liberações do admin após o limite até confirmação do dono.
     const bloqueioAdmin = db.massReleaseBlocks?.[message.author.id];
     if (bloqueioAdmin && bloqueioAdmin.confirmed !== true) return message.reply('⛔ Suas liberações estão bloqueadas por segurança. Aguarde a confirmação do dono.');
-    if (!/^[A-Za-z0-9_]{3,20}$/.test(nick)) return message.reply('⚠️ Nick inválido. Use de 3 a 20 caracteres: letras, números ou _.');
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(nick)) return message.reply('<:32700:1581055878495346769> Nick inválido. Use de 3 a 20 caracteres: letras, números ou _.');
     db.releaseWindow = (Array.isArray(db.releaseWindow) ? db.releaseWindow : []).filter(item => Date.now() - (typeof item === 'number' ? item : Number(item?.at || 0)) < 900000);
     const liberacoesRecentesAdmin = db.releaseWindow.filter(item => item && typeof item === 'object' && String(item.adminId) === String(message.author.id)).length;
     if (liberacoesRecentesAdmin >= 50) { db.massReleaseBlocks = db.massReleaseBlocks || {}; db.massReleaseBlocks[message.author.id] = { confirmed: false, count: liberacoesRecentesAdmin, at: Date.now() }; syncDB(); return message.reply('⛔ Limite de liberações atingido. Novas liberações deste administrador foram bloqueadas até confirmação do dono.'); }
@@ -5071,7 +5071,7 @@ client.on('messageCreate', async message => {
         message.channel.id,
         message.channel.name,
         discordIdAlvo ? `<@${discordIdAlvo}>` : nick,
-        `💎 Acesso VIP liberado para **${nick}** (${tempo}) por **${message.author.tag}**.`,
+        `<:32676:1581061968247136317> Acesso VIP liberado para **${nick}** (${tempo}) por **${message.author.tag}**.`,
         0x00ff88
       );
     }
@@ -5081,7 +5081,7 @@ client.on('messageCreate', async message => {
         .send({
           embeds: [
             new EmbedBuilder()
-              .setTitle('💎 Bem-vindo ao RD4X VIP!')
+              .setTitle('<:32676:1581061968247136317> Bem-vindo ao RD4X VIP!')
               .setColor(0xd4af37)
               .setDescription(
                 `Seu acesso VIP foi ativado com sucesso!\n\n` +
@@ -5097,7 +5097,7 @@ client.on('messageCreate', async message => {
     }
 
     return message.reply(
-      `✅ Acesso **VIP** liberado para **${nick}** por **${tempo}**${
+      `<a:32668:1581042709832011836> Acesso **VIP** liberado para **${nick}** por **${tempo}**${
         discordIdAlvo ? ` • Cargo concedido a <@${discordIdAlvo}>.` : ''
       }`
     );
@@ -5105,17 +5105,17 @@ client.on('messageCreate', async message => {
 
   if (comando === '!retirarpainel') {
     if (!admin) {
-      return message.reply('❌ Sem permissão!');
+      return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
     const nick = args[1];
     if (!nick) {
-      return message.reply('⚠️ Use `!retirarpainel [nick]`');
+      return message.reply('<:32700:1581055878495346769> Use `!retirarpainel [nick]`');
     }
 
     const achado = buscarUsuarioVip(nick);
     if (!achado) {
-      return message.reply(`❌ **${nick}** não possui registro ativo.`);
+      return message.reply(`<:32687:1581064136744509641> **${nick}** não possui registro ativo.`);
     }
 
     const { chave: nickReal, dados } = achado;
@@ -5146,20 +5146,20 @@ client.on('messageCreate', async message => {
 
   if (comando === '!status') {
     const nick = args.slice(1).join(' ').trim();
-    if (!nick) return message.reply('⚠️ Use `!status [nick]`.');
+    if (!nick) return message.reply('<:32700:1581055878495346769> Use `!status [nick]`.');
     const achado = buscarUsuarioVip(nick);
     const ativo = Boolean(achado && (achado.dados?.expiraEm === 'perm' || Number(achado.dados?.expiraEm) > Date.now()));
     const dono = nick === ID_DONO;
     return message.reply(ativo || dono
-      ? `🟢 **${achado?.chave || nick}** — VIP ativo.`
-      : `🔴 **${nick}** — sem VIP ativo.`);
+      ? `<a:32668:1581042709832011836> **${achado?.chave || nick}** — VIP ativo.`
+      : `<:32687:1581064136744509641> **${nick}** — sem VIP ativo.`);
   }
 
   if (comando === '!tempo') {
     const nick = args.slice(1).join(' ').trim();
-    if (!nick) return message.reply('⚠️ Use `!tempo [nick]`.');
+    if (!nick) return message.reply('<:32700:1581055878495346769> Use `!tempo [nick]`.');
     const achado = buscarUsuarioVip(nick);
-    if (!achado) return message.reply(`🔴 **${nick}** — sem VIP ativo.`);
+    if (!achado) return message.reply(`<:32687:1581064136744509641> **${nick}** — sem VIP ativo.`);
     if (achado.dados?.expiraEm === 'perm') return message.reply(`♾️ **${achado.chave}** — VIP permanente.`);
     const restante = Number(achado.dados?.expiraEm) - Date.now();
     if (!Number.isFinite(restante) || restante <= 0) return message.reply(`⏱️ **${achado.chave}** — VIP expirado.`);
@@ -5194,21 +5194,21 @@ client.on('messageCreate', async message => {
   if (comando === '!hwid') {
     if (!admin) {
       await message.delete().catch(() => {});
-      return message.author.send('❌ Apenas administradores podem consultar HWID.').catch(() => {});
+      return message.author.send('<:32687:1581064136744509641> Apenas administradores podem consultar HWID.').catch(() => {});
     }
     const nick = args.slice(1).join(' ').trim();
     await message.delete().catch(() => {});
-    if (!nick) return message.author.send('⚠️ Use `!hwid [Nick]`.').catch(() => {});
+    if (!nick) return message.author.send('<:32700:1581055878495346769> Use `!hwid [Nick]`.').catch(() => {});
     const achado = buscarUsuarioVip(nick);
-    if (!achado) return message.author.send(`❌ Não encontrei **${nick}** na base VIP.`).catch(() => {});
+    if (!achado) return message.author.send(`<:32687:1581064136744509641> Não encontrei **${nick}** na base VIP.`).catch(() => {});
     const hwid = String(achado.dados?.hwid || 'LIVRE');
     return message.author.send(`HWID de ${achado.chave}:\n\`\`\`\n${hwid.slice(0, 1800)}\n\`\`\``).catch(() => {});
   }
 
   if (comando === '!assumir') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const dados = ticketData(message.channel.id, message.author.id);
@@ -5236,9 +5236,9 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!soltar') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const dados = ticketData(message.channel.id, message.author.id);
@@ -5262,14 +5262,14 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!prioridade') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const p = (args[1] || '').toLowerCase();
     if (!['baixa', 'normal', 'alta', 'urgente'].includes(p)) {
-      return message.reply('⚠️ Use: `baixa`, `normal`, `alta` ou `urgente`.');
+      return message.reply('<:32700:1581055878495346769> Use: `baixa`, `normal`, `alta` ou `urgente`.');
     }
 
     const dados = ticketData(message.channel.id);
@@ -5292,13 +5292,13 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!tag') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const tag = args.slice(1).join(' ');
-    if (!tag) return message.reply('⚠️ Use `!tag pagamento`, por exemplo.');
+    if (!tag) return message.reply('<:32700:1581055878495346769> Use `!tag pagamento`, por exemplo.');
 
     const dados = ticketData(message.channel.id);
     dados.tags ||= [];
@@ -5322,13 +5322,13 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!nota') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const nota = args.slice(1).join(' ');
-    if (!nota) return message.reply('⚠️ Escreva a nota.');
+    if (!nota) return message.reply('<:32687:1581064136744509641> Escreva a nota.');
 
     const dados = ticketData(message.channel.id);
     dados.notas ||= [];
@@ -5355,9 +5355,9 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!notas') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const dados = ticketData(message.channel.id);
@@ -5385,9 +5385,9 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!resumo') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const dados = ticketData(message.channel.id);
@@ -5395,7 +5395,7 @@ client.on('messageCreate', async message => {
     return message.reply({
       embeds: [
         new EmbedBuilder()
-          .setTitle(`🎫 Resumo — ${message.channel.name}`)
+          .setTitle(`<:32690:1581051944619876435> Resumo — ${message.channel.name}`)
           .setColor(0xff0033)
           .addFields(
             { name: 'Status', value: dados.status || 'open', inline: true },
@@ -5420,7 +5420,7 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!tickets') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
 
     if (ticketsAtivos.size === 0) {
       return message.reply('📭 Nenhum ticket ativo no momento.');
@@ -5435,7 +5435,7 @@ client.on('messageCreate', async message => {
     return message.reply({
       embeds: [
         new EmbedBuilder()
-          .setTitle(`🎫 Tickets Abertos (${ticketsAtivos.size})`)
+          .setTitle(`<:32690:1581051944619876435> Tickets Abertos (${ticketsAtivos.size})`)
           .setColor(0xff0033)
           .setDescription(linhas.join('\n').slice(0, 4000))
           .setTimestamp()
@@ -5444,14 +5444,14 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!addmembro') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const membro = message.mentions.members.first();
     if (!membro) {
-      return message.reply('⚠️ Mencione o membro que deseja adicionar: `!addmembro @usuario`');
+      return message.reply('<:32700:1581055878495346769> Mencione o membro que deseja adicionar: `!addmembro @usuario`');
     }
 
     await message.channel.permissionOverwrites.edit(membro.id, {
@@ -5474,14 +5474,14 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!remmembro') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const membro = message.mentions.members.first();
     if (!membro) {
-      return message.reply('⚠️ Mencione o membro que deseja remover: `!remmembro @usuario`');
+      return message.reply('<:32700:1581055878495346769> Mencione o membro que deseja remover: `!remmembro @usuario`');
     }
 
     await message.channel.permissionOverwrites.delete(membro.id).catch(() => {});
@@ -5499,9 +5499,9 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!renomear') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Use dentro de um ticket.');
+      return message.reply('<:32687:1581064136744509641> Use dentro de um ticket.');
     }
 
     const novoNome = args
@@ -5511,7 +5511,7 @@ client.on('messageCreate', async message => {
       .replace(/[^a-z0-9-]/g, '');
 
     if (!novoNome) {
-      return message.reply('⚠️ Use `!renomear [novo-nome]`');
+      return message.reply('<:32687:1581064136744509641> Use `!renomear [novo-nome]`');
     }
 
     const nomeAntigo = message.channel.name;
@@ -5531,7 +5531,7 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!anuncio') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
 
     const canalAlvo = message.mentions.channels.first();
     const texto = canalAlvo
@@ -5539,7 +5539,7 @@ client.on('messageCreate', async message => {
       : args.slice(1).join(' ').trim();
 
     if (!texto) {
-      return message.reply('⚠️ Use `!anuncio [#canal_opcional] [mensagem]`');
+      return message.reply('<:32700:1581055878495346769> Use `!anuncio [#canal_opcional] [mensagem]`');
     }
 
     const destino = canalAlvo || message.channel;
@@ -5558,14 +5558,14 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!enquete') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
 
     const raw = args.slice(1).join(' ').trim();
     const partes = raw.split('|').map(p => p.trim()).filter(Boolean);
 
     if (partes.length < 3) {
       return message.reply(
-        '⚠️ Use `!enquete Pergunta? | Opção 1 | Opção 2 | Opção 3`'
+        '<:32700:1581055878495346769> Use `!enquete Pergunta? | Opção 1 | Opção 2 | Opção 3`'
       );
     }
 
@@ -5592,16 +5592,16 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!sorteio') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
 
     const premio = args.slice(1).join(' ').trim();
     if (!premio) {
-      return message.reply('⚠️ Use `!sorteio [prêmio do sorteio]`');
+      return message.reply('<:32700:1581055878495346769> Use `!sorteio [prêmio do sorteio]`');
     }
 
     const participantes = [...message.channel.members.values()].filter(m => !m.user.bot);
     if (participantes.length === 0) {
-      return message.reply('❌ Nenhum membro elegível encontrado neste canal.');
+      return message.reply('<:32687:1581064136744509641> Nenhum membro elegível encontrado neste canal.');
     }
 
     const sorteado = participantes[crypto.randomInt(0, participantes.length)];
@@ -5614,7 +5614,7 @@ client.on('messageCreate', async message => {
           .setColor(0x00ff88)
           .addFields(
             { name: '🏆 Vencedor', value: `${sorteado} (\`${sorteado.user.tag}\`)`, inline: false },
-            { name: '🎁 Prêmio', value: `\`${premio}\``, inline: false },
+            { name: '<:32724:1581079731682541679> Prêmio', value: `\`${premio}\``, inline: false },
             { name: '🛡️ Realizado por', value: `${message.author}`, inline: true }
           )
           .setTimestamp()
@@ -5623,13 +5623,13 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!dm') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Sem permissão!');
 
     const alvo = message.mentions.users.first();
     const mensagemDm = args.slice(2).join(' ').trim();
 
     if (!alvo || !mensagemDm) {
-      return message.reply('⚠️ Use `!dm @usuario [mensagem]`');
+      return message.reply('<:32687:1581064136744509641> Use `!dm @usuario [mensagem]`');
     }
 
     try {
@@ -5644,18 +5644,18 @@ client.on('messageCreate', async message => {
       });
 
       audit(message.author.tag, 'staff_dm_sent', alvo.id);
-      return message.reply(`✅ Mensagem enviada no privado de **${alvo.tag}**.`);
+      return message.reply(`<a:32668:1581042709832011836> Mensagem enviada no privado de **${alvo.tag}**.`);
     } catch {
-      return message.reply('❌ Não foi possível enviar DM (privado fechado).');
+      return message.reply('<:32687:1581064136744509641> Não foi possível enviar DM (privado fechado).');
     }
   }
 
   if (comando === '!limpar') {
-    if (!admin) return message.reply('❌ Sem permissão!');
+    if (!admin) return message.reply(' Sem permissão!');
 
     const qtd = parseInt(args[1], 10);
     if (!qtd || qtd < 1 || qtd > 100) {
-      return message.reply('⚠️ Informe um número entre **1** e **100**: `!limpar 20`');
+      return message.reply('<:32700:1581055878495346769> Informe um número entre **1** e **100**: `!limpar 20`');
     }
 
     await message.delete().catch(() => {});
@@ -5673,14 +5673,14 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!painel') {
-    if (!admin) return message.reply('❌ Apenas administradores podem publicar o painel de tickets.');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Apenas administradores podem publicar o painel de tickets.');
     const embed = new EmbedBuilder()
       .setColor(0xff0000)
       .setTitle(`${message.guild.name} SUPORTE\nTICKETS`)
       .setDescription(
         '## <:32690:1581051944619876435> **Suporte - Tickets**\n\n' +
-        '## <a:32665:1581042788353712319> Para Continuar:\nOs Tickets podem ser usados para:\n\n<:32694:1581055143624056923> Compras;\n<:32700:1581055878495346769> Denúncias;\n<:32696:1581056402732879883> Reclamações;\n<:32703:1581057288427544647> Suporte.\n\nÉ proibido abrir Tickets para outras coisas que não fazem partes das categorias.\nAbra um ticket e envie uma mensagem para começar o atendimento.\n\nAguarde Os administradores.**\n\n' +
-        'Clique no menu e selecione a categoria.'
+        '## <a:32665:1581042788353712319> Para Continuar:\n## **Os Tickets podem ser usados para**:\n\n### <:32694:1581055143624056923> Compras;\n\n### <:32700:1581055878495346769> Denúncias;\n\n### <:32696:1581056402732879883> Reclamações;\n\n ### <:32703:1581057288427544647> Suporte.\n\n**É proibido abrir Tickets para outras coisas que não fazem partes das categorias**.\n*Abra um ticket e envie uma mensagem para começar o atendimento*.\n\n***Aguarde Os administradores.***\n\n' +
+        '**Clique no menu e selecione a categoria**.'
       )
       .setImage(IMAGEM_TICKET_URL);
 
@@ -5694,7 +5694,7 @@ client.on('messageCreate', async message => {
   }
 
   if (comando === '!conceder') {
-    if (!admin) return message.reply('❌ Apenas administradores podem conceder autorização.');
+    if (!admin) return message.reply('<:32687:1581064136744509641> Apenas administradores podem conceder autorização.');
     const tipo = String(args[1] || '').toLowerCase();
     const alvo = message.mentions.members.first();
     const nickAprovado = String(args[3] || '').trim();
@@ -5703,12 +5703,12 @@ client.on('messageCreate', async message => {
     db.vincularAutorizados[alvo.id] = { grantedAt: Date.now(), grantedBy: message.author.id, approvedNick: nickAprovado.toLowerCase() };
     audit(message.author.tag, 'grant_vip_link_once', alvo.id);
     saveDB();
-    return message.reply(`✅ Autorização de uso único concedida a <@${alvo.id}>.`);
+    return message.reply(`<a:32668:1581042709832011836> Autorização de uso único concedida a <@${alvo.id}>.`);
   }
 
   if (comando === '!vincular') {
     const nick = args[1];
-    if (!nick) return message.reply('⚠️ Use `!vincular [seu_nick_roblox]` para vincular sua conta VIP.');
+    if (!nick) return message.reply('<:32700:1581055878495346769> Use `!vincular [seu_nick_roblox]` para vincular sua conta VIP.');
     const autorizacao = db.vincularAutorizados[message.author.id];
     if (!autorizacao || Date.now() - Number(autorizacao.grantedAt || 0) > 24 * 60 * 60 * 1000) {
       if (autorizacao) {
@@ -5722,7 +5722,7 @@ client.on('messageCreate', async message => {
     const jogadorRoblox = await buscarPlayerRoblox(nick);
     if (!jogadorRoblox || String(jogadorRoblox.name).toLowerCase() !== nick.toLowerCase()) return message.reply('❌ Não consegui confirmar a conta Roblox. Peça à equipe para verificar novamente.');
     const achado = buscarUsuarioVip(nick) || buscarUsuarioVip(String(jogadorRoblox.id));
-    if (!achado) return message.reply(`❌ Nenhum plano VIP ativo encontrado para **${nick}**.`);
+    if (!achado) return message.reply(`<:32687:1581064136744509641> Nenhum plano VIP ativo encontrado para **${nick}**.`);
 
     if (achado.dados.discordId && String(achado.dados.discordId) !== String(message.author.id)) return message.reply('❌ Este nick já está vinculado a outra conta do Discord. Abra um ticket se precisar transferir.');
     if (achado.dados.robloxUserId && String(achado.dados.robloxUserId) !== String(jogadorRoblox.id)) return message.reply('❌ Esse nick mudou de proprietário no Roblox. A equipe precisa revisar o cadastro antes da vinculação.');
@@ -5738,14 +5738,14 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'vip_self_link', achado.chave, { discordId: message.author.id });
     syncDB();
 
-    return message.reply(`✅ Conta **${achado.chave}** vinculada com sucesso ao seu Discord!`);
+    return message.reply(`<a:32668:1581042709832011836> Conta **${achado.chave}** vinculada com sucesso ao seu Discord!`);
   }
 
   if (comando === '!meuvip' || comando === '!vip') {
     const vinculados = buscarUsuarioVipPorDiscord(message.author.id);
     if (vinculados.length === 0) {
       return message.reply(
-        '💎 Nenhum VIP vinculado à sua conta. Se necessário, fale com a equipe.'
+        '<:32676:1581061968247136317> Nenhum VIP vinculado à sua conta. Se necessário, fale com a equipe.'
       );
     }
 
@@ -5756,7 +5756,7 @@ client.on('messageCreate', async message => {
       new ButtonBuilder()
         .setCustomId(`vip_renovar_rapido:${nickReal}`)
         .setLabel('Renovar (+2d Bônus)')
-        .setEmoji('💎')
+        .setEmoji('<:32676:1581061968247136317>')
         .setStyle(ButtonStyle.Secondary)
     );
 
@@ -5774,8 +5774,8 @@ client.on('messageCreate', async message => {
           .setColor(0xff0033)
           .setDescription('Comandos disponíveis para membros')
           .addFields(
-            { name: '🎫 Atendimento', value: '`!suporte` — solicitar ajuda à equipe.\n`/botinfo` — informações básicas do bot.' },
-            { name: '💎 Área VIP', value: '`!meuvip` ou `!vip` — consultar seu plano.\n`!vincular [nick]` — disponível após autorização da equipe.' }
+            { name: '<:32690:1581051944619876435> Atendimento', value: '`!suporte` — solicitar ajuda à equipe.\n`/botinfo` — informações básicas do bot.' },
+            { name: '<:32676:1581061968247136317> Área VIP', value: '`!meuvip` ou `!vip` — consultar seu plano.\n`!vincular [nick]` — disponível após autorização da equipe.' }
           )
           .setFooter({ text: 'Administradores: !admin_help' })
           .setTimestamp()
@@ -5785,11 +5785,11 @@ client.on('messageCreate', async message => {
 
   if (comando === '!fechar') {
     if (!ticketsAtivos.has(message.channel.id)) {
-      return message.reply('❌ Este comando só pode ser usado dentro de um ticket!');
+      return message.reply('<:32687:1581064136744509641> Este comando só pode ser usado dentro de um ticket!');
     }
 
     if (!admin) {
-      return message.reply('❌ Apenas a equipe pode fechar tickets.');
+      return message.reply('<:32687:1581064136744509641> Apenas a equipe pode fechar tickets.');
     }
 
     const motivo = args.slice(1).join(' ').trim().slice(0, 200);
@@ -5815,31 +5815,31 @@ client.on('messageCreate', async message => {
 function construirRowMenuTicket() {
   const menu = new StringSelectMenuBuilder()
     .setCustomId('criar_ticket')
-    .setPlaceholder('🎟️ Selecione o tipo de atendimento')
+    .setPlaceholder('<:32690:1581051944619876435> Selecione o tipo de atendimento')
     .addOptions(
       {
         label: 'Sistema de Compras',
         description: 'Adquirir ou renovar seu Painel Admin.',
         value: 'compras',
-        emoji: '🛒'
+        emoji: '<:32694:1581055143624056923>'
       },
       {
         label: 'Reports',
         description: 'Denunciar jogadores ou situações.',
         value: 'reports',
-        emoji: '🚨'
+        emoji: '<a:32672:1581063891759136808>'
       },
       {
         label: 'Reclamações',
         description: 'Registrar uma reclamação.',
         value: 'reclamacoes',
-        emoji: '⚠️'
+        emoji: '<:32700:1581055878495346769>'
       },
       {
         label: 'Atendimento Geral',
         description: 'Falar com nossa equipe.',
         value: 'geral',
-        emoji: '💬'
+        emoji: '<:32719:1581070152777211907>'
       }
     );
 
@@ -5873,7 +5873,7 @@ client.on('interactionCreate', async interaction => {
 
       if (!acesso || acesso.active !== true || acesso.revoked === true ||
           !member || !usuarioEstaImpulsionando(member)) {
-        return interaction.reply({ content: '❌ Sem Permissão. Seu benefício Booster não está ativo.', ephemeral: true });
+        return interaction.reply({ content: '<:32687:1581064136744509641> Sem Permissão. Seu benefício Booster não está ativo.', ephemeral: true });
       }
 
       const modal = new ModalBuilder()
@@ -5898,20 +5898,20 @@ client.on('interactionCreate', async interaction => {
 
       if (!acesso || acesso.active !== true || acesso.revoked === true ||
           !member || !usuarioEstaImpulsionando(member)) {
-        return interaction.reply({ content: '❌ Sem Permissão. O impulso não está mais ativo ou o benefício foi revogado.', ephemeral: true });
+        return interaction.reply({ content: '<:32687:1581064136744509641> Sem Permissão. O impulso não está mais ativo ou o benefício foi revogado.', ephemeral: true });
       }
 
       const nick = interaction.fields.getTextInputValue('roblox_nick').trim();
       if (!/^[A-Za-z0-9_]{3,20}$/.test(nick)) {
-        return interaction.reply({ content: '❌ Nick inválido. Use de 3 a 20 caracteres: letras, números ou _.', ephemeral: true });
+        return interaction.reply({ content: '<:32687:1581064136744509641> Nick inválido. Use de 3 a 20 caracteres: letras, números ou _.', ephemeral: true });
       }
 
       let robloxUserId = null;
       try { const r = await fetch('https://users.roblox.com/v1/usernames/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ usernames: [nick], excludeBannedUsers: false }), signal: AbortSignal.timeout(12000) }); const j = await r.json(); const u = Array.isArray(j.data) ? j.data.find(x => String(x.name || '').toLowerCase() === nick.toLowerCase()) : null; if (r.ok && u?.id) robloxUserId = String(u.id); } catch (e) { logErro('BOOSTER', 'Falha ao verificar username Roblox:', e); }
-      if (!robloxUserId) return interaction.reply({ content: '❌ Não consegui confirmar esse nick na API do Roblox. Confira o nome e tente novamente.', ephemeral: true });
+      if (!robloxUserId) return interaction.reply({ content: '<:32687:1581064136744509641> Não consegui confirmar esse nick na API do Roblox. Confira o nome e tente novamente.', ephemeral: true });
       const vipExistente = buscarUsuarioVip(nick) || [...usuariosLiberados.entries()].map(([chave,dados]) => ({ chave, dados })).find(v => String(v.dados?.robloxUserId || '') === robloxUserId);
       if (vipExistente && String(vipExistente.dados?.discordId || '') !== String(interaction.user.id)) {
-        return interaction.reply({ content: '❌ Esse nick já está vinculado a outro acesso VIP. Fale com a equipe.', ephemeral: true });
+        return interaction.reply({ content: '<:32687:1581064136744509641> Esse nick já está vinculado a outro acesso VIP. Fale com a equipe.', ephemeral: true });
       }
 
       const conflitoBooster = Object.entries(db.boosterAccess || {}).find(([id, item]) =>
@@ -5921,9 +5921,9 @@ client.on('interactionCreate', async interaction => {
         String(item.nick || '').toLowerCase() === nick.toLowerCase()
       );
       const conflitoBoosterId = Object.entries(db.boosterAccess || {}).find(([id, item]) => id !== interaction.user.id && item?.active === true && item?.revoked !== true && String(item.robloxUserId || '') === robloxUserId);
-      if (conflitoBooster || conflitoBoosterId) return interaction.reply({ content: '❌ Essa conta Roblox já está vinculada a outro Booster.', ephemeral: true });
+      if (conflitoBooster || conflitoBoosterId) return interaction.reply({ content: '<:32687:1581064136744509641> Essa conta Roblox já está vinculada a outro Booster.', ephemeral: true });
 
-      if (acesso.robloxUserId && String(acesso.robloxUserId) !== robloxUserId) return interaction.reply({ content: '❌ Sua conta Booster já está vinculada a outro UserId Roblox. Abra um ticket para solicitar revisão.', ephemeral: true });
+      if (acesso.robloxUserId && String(acesso.robloxUserId) !== robloxUserId) return interaction.reply({ content: '<:32687:1581064136744509641> Sua conta Booster já está vinculada a outro UserId Roblox. Abra um ticket para solicitar revisão.', ephemeral: true });
       acesso.nick = nick;
       acesso.robloxUserId = robloxUserId;
       acesso.hwid = acesso.hwid || 'LIVRE';
@@ -5932,7 +5932,7 @@ client.on('interactionCreate', async interaction => {
       saveDB(); // SEGURANÇA: gravação agrupada no cadastro Booster.
       audit(interaction.user.tag, 'booster_nick_registered', interaction.user.id, { nick });
 
-      return interaction.reply({ content: '✅ Seu nickname já foi enviado! Seu benefício Booster está vinculado ao Roblox.', ephemeral: true });
+      return interaction.reply({ content: '<a:32668:1581042709832011836> Seu nickname já foi enviado! Seu benefício Booster está vinculado ao Roblox.', ephemeral: true });
     }
 
     if (interaction.isChatInputCommand() && interaction.commandName === 'botinfo') {
@@ -5946,9 +5946,9 @@ client.on('interactionCreate', async interaction => {
             .setTitle('🤖 RD4X Hub — Status do Sistema')
             .setColor(0xff0033)
             .addFields(
-              { name: '💎 Clientes VIP', value: `\`${usuariosLiberados.size}\``, inline: true },
+              { name: '<:32676:1581061968247136317> Clientes VIP', value: `\`${usuariosLiberados.size}\``, inline: true },
               { name: '🎮 Execuções', value: `\`${totalExecucoesGlobais}\``, inline: true },
-              { name: '🎫 Tickets Ativos', value: `\`${ticketsAtivos.size}\``, inline: true },
+              { name: '<:32690:1581051944619876435> Tickets Ativos', value: `\`${ticketsAtivos.size}\``, inline: true },
               { name: '⏱️ Uptime', value: `\`${horas}h ${mins}m\``, inline: true },
               { name: '📶 Ping', value: `\`${client.ws.ping}ms\``, inline: true },
               {
@@ -5968,7 +5968,7 @@ client.on('interactionCreate', async interaction => {
       if (vinculados.length === 0) {
         return interaction.reply({
           content:
-            '💎 Você ainda não possui um VIP vinculado ao seu Discord.\n' +
+            '<:32676:1581061968247136317> Você ainda não possui um VIP vinculado ao seu Discord.\n' +
             'Use `!vincular [seu_nick_roblox]` se já adquiriu seu acesso.',
           ephemeral: true
         });
@@ -5980,7 +5980,7 @@ client.on('interactionCreate', async interaction => {
         new ButtonBuilder()
           .setCustomId(`vip_renovar_rapido:${nickReal}`)
           .setLabel('Renovar (+2d Bônus)')
-          .setEmoji('💎')
+          .setEmoji('<:32676:1581061968247136317>')
           .setStyle(ButtonStyle.Secondary)
       );
 
@@ -5997,7 +5997,7 @@ client.on('interactionCreate', async interaction => {
 
       if (!achado) {
         return interaction.reply({
-          content: '❌ Registro VIP não encontrado ou já expirado.',
+          content: '<:32687:1581064136744509641> Registro VIP não encontrado ou já expirado.',
           ephemeral: true
         });
       }
@@ -6008,7 +6008,7 @@ client.on('interactionCreate', async interaction => {
 
       if (!donoDoVip && !staff) {
         return interaction.reply({
-          content: '❌ Apenas o titular deste VIP pode visualizar esta opção.',
+          content: '<:32687:1581064136744509641> Apenas o titular deste VIP pode visualizar esta opção.',
           ephemeral: true
         });
       }
@@ -6021,7 +6021,7 @@ client.on('interactionCreate', async interaction => {
 
         return interaction.reply({
           content:
-            `💎 **Renovação VIP — ${nickReal}**\n\n` +
+            `<:32676:1581061968247136317> **Renovação VIP — ${nickReal}**\n\n` +
             `• **Tempo restante atual:** ${validadeAtual}\n` +
             `• **Chave PIX:** \`${CHAVE_PIX}\`\n` +
             `• **Vantagem:** Renovando antes de expirar, você ganha **+2 dias de bônus** automaticamente!\n\n` +
@@ -6037,7 +6037,7 @@ client.on('interactionCreate', async interaction => {
 
       if (!achado && nick !== ID_DONO) {
         return interaction.reply({
-          content: `🔴 **${nick}** não possui painel VIP ativo.`,
+          content: `<:32687:1581064136744509641> **${nick}** não possui painel VIP ativo.`,
           ephemeral: true
         });
       }
@@ -6050,7 +6050,7 @@ client.on('interactionCreate', async interaction => {
           : formatarDuracaoMs(Number(dados.expiraEm) - Date.now());
 
       return interaction.reply({
-        content: `🟢 **${nickReal}** possui painel **VIP** ativo!\n⏳ Tempo restante: **${tempo}**`,
+        content: `<a:32668:1581042709832011836> **${nickReal}** possui painel **VIP** ativo!\n⏳ Tempo restante: **${tempo}**`,
         ephemeral: true
       });
     }
@@ -6058,7 +6058,7 @@ client.on('interactionCreate', async interaction => {
     if (interaction.isChatInputCommand() && interaction.commandName === 'check-player') {
       if (!isAdmin(interaction.member, interaction.user.id)) {
         return interaction.reply({
-          content: '❌ Apenas administradores podem usar este comando.',
+          content: '<:32687:1581064136744509641> Apenas administradores podem usar este comando.',
           ephemeral: true
         });
       }
@@ -6068,7 +6068,7 @@ client.on('interactionCreate', async interaction => {
       const embedCheck = await construirEmbedCheck(nick);
 
       if (!embedCheck) {
-        return interaction.editReply(`❌ Nenhum player encontrado para **${nick}**.`);
+        return interaction.editReply(`<:32687:1581064136744509641> Nenhum player encontrado para **${nick}**.`);
       }
 
       return interaction.editReply({ embeds: [embedCheck] });
@@ -6078,7 +6078,7 @@ client.on('interactionCreate', async interaction => {
       try {
         if (!isAdmin(interaction.member, interaction.user.id)) {
           return interaction.reply({
-            content: '❌ Apenas administradores podem gerar convites.',
+            content: '<:32687:1581064136744509641> Apenas administradores podem gerar convites.',
             ephemeral: true
           });
         }
@@ -6087,7 +6087,7 @@ client.on('interactionCreate', async interaction => {
 
         const guild = interaction.guild;
         if (!guild) {
-          return interaction.editReply('❌ Este comando só pode ser usado dentro de um servidor.');
+          return interaction.editReply('<:32687:1581064136744509641> Este comando só pode ser usado dentro de um servidor.');
         }
 
         const canais = await guild.channels.fetch();
@@ -6106,7 +6106,7 @@ client.on('interactionCreate', async interaction => {
 
         if (!canal) {
           return interaction.editReply(
-            '❌ Não encontrei um canal onde o RD4X possa criar convites.'
+            '<:32676:1581061968247136317> Não encontrei um canal onde o RD4X possa criar convites.'
           );
         }
 
@@ -6144,10 +6144,10 @@ client.on('interactionCreate', async interaction => {
       } catch (error) {
         logErro('CONVITE', 'Erro ao gerar convite:', error);
         if (interaction.deferred || interaction.replied) {
-          return interaction.editReply('❌ Erro ao gerar o convite permanente.');
+          return interaction.editReply('<:32687:1581064136744509641> Erro ao gerar o convite permanente.');
         }
         return interaction.reply({
-          content: '❌ Erro ao gerar o convite permanente.',
+          content: '<:32687:1581064136744509641> Erro ao gerar o convite permanente.',
           ephemeral: true
         });
       }
@@ -6164,7 +6164,7 @@ client.on('interactionCreate', async interaction => {
         const last = keyGenerationCooldown.get(cooldownKey) || 0;
         if (Date.now() - last < 60000) return interaction.editReply(`⏳ Aguarde ${Math.ceil((60000 - (Date.now()-last))/1000)}s para gerar outra Key.`);
         const ativa = Object.values(db.productKeys || {}).filter(k => String(k.discordId) === String(interaction.user.id) && k.status === 'active' && !k.redeemedAt && Number(k.expiresAt) > Date.now());
-        if (ativa.length >= 1) return interaction.editReply('❌ Você já possui uma Key ativa não resgatada. Use-a antes de gerar outra.');
+        if (ativa.length >= 1) return interaction.editReply('<:32687:1581064136744509641> Você já possui uma Key ativa não resgatada. Use-a antes de gerar outra.');
 
         const discordId = String(interaction.user.id);
         keyGenerationCooldown.set(`keygen:${discordId}`, Date.now());
@@ -6191,7 +6191,7 @@ client.on('interactionCreate', async interaction => {
         if (!productKey || !productKeyHash) {
           logErro('PRODUCT_KEY', 'Não foi possível gerar uma Key única.');
           return interaction.editReply({
-            content: '❌ Não foi possível gerar sua Key agora. Tente novamente.'
+            content: '<:32687:1581064136744509641> Não foi possível gerar sua Key agora. Tente novamente.'
           });
         }
 
@@ -6217,7 +6217,7 @@ client.on('interactionCreate', async interaction => {
           saveDB(true);
 
           return interaction.editReply({
-            content: '❌ Ocorreu um erro ao registrar sua Key. Tente novamente.'
+            content: '<:32687:1581064136744509641> Ocorreu um erro ao registrar sua Key. Tente novamente.'
           });
         }
 
@@ -6243,7 +6243,7 @@ client.on('interactionCreate', async interaction => {
               `\`${productKey}\`\n\n` +
               `⏳ Ela expira em **5 minutos** se não for utilizada.\n` +
               `📋 Copie a Key e cole no sistema de verificação.\n\n` +
-              `⚠️ Não compartilhe esta Key com ninguém.`
+              `<:32700:1581055878495346769> Não compartilhe esta Key com ninguém.`
           });
         } catch (replyError) {
           if (replyError?.code === 10062) {
@@ -6259,7 +6259,7 @@ client.on('interactionCreate', async interaction => {
         if (interaction.isRepliable()) {
           try {
             return await interaction.editReply({
-              content: '❌ Não foi possível gerar sua Key agora. Tente novamente.'
+              content: '<:32687:1581064136744509641> Não foi possível gerar sua Key agora. Tente novamente.'
             });
           } catch {
             return null;
@@ -6281,7 +6281,7 @@ client.on('interactionCreate', async interaction => {
 
       if (donoCliqueId && String(interaction.user.id) !== String(donoCliqueId)) {
         return interaction.reply({
-          content: '❌ Apenas quem iniciou a abertura deste ticket pode confirmar os termos.',
+          content: '<:32687:1581064136744509641> Apenas quem iniciou a abertura deste ticket pode confirmar os termos.',
           ephemeral: true
         });
       }
@@ -6298,7 +6298,7 @@ client.on('interactionCreate', async interaction => {
 
       if (modalidade !== 'compras' || !interaction.guild || !interaction.member) {
         return interaction.update({
-          content: '❌ Não foi possível concluir a abertura. Selecione novamente no painel.',
+          content: '<:32687:1581064136744509641> Não foi possível concluir a abertura. Selecione novamente no painel.',
           embeds: [],
           components: []
         });
@@ -6323,7 +6323,7 @@ client.on('interactionCreate', async interaction => {
       syncDB(true);
 
       return interaction.update({
-        content: `✅ Termos aceitos! Seu ticket foi criado: ${resultado.channel}`,
+        content: `<a:32668:1581042709832011836> Termos aceitos! Seu ticket foi criado: ${resultado.channel}`,
         embeds: [],
         components: []
       });
@@ -6342,7 +6342,7 @@ client.on('interactionCreate', async interaction => {
 
     if (!modalidadesValidas.includes(modalidade)) {
       return interaction.reply({
-        content: '❌ Modalidade inválida.',
+        content: '<:32687:1581064136744509641> Modalidade inválida.',
         ephemeral: true
       });
     }
@@ -6371,7 +6371,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       return interaction.reply({
-        content: `✅ Ticket criado: ${resultadoDireto.channel}`,
+        content: `<a:32668:1581042709832011836> Ticket criado: ${resultadoDireto.channel}`,
         ephemeral: true
       });
     }
@@ -6393,7 +6393,7 @@ client.on('interactionCreate', async interaction => {
       }
 
       return interaction.reply({
-        content: `✅ Ticket criado: ${resultadoAceito.channel}`,
+        content: `<a:32668:1581042709832011836> Ticket criado: ${resultadoAceito.channel}`,
         ephemeral: true
       });
     }
@@ -6424,12 +6424,12 @@ client.on('interactionCreate', async interaction => {
       new ButtonBuilder()
         .setCustomId(`ticket_termos_aceitar:${modalidade}:${member.id}:${parentCategoryId}`)
         .setLabel('Concordo')
-        .setEmoji('✅')
+        .setEmoji('<a:32668:1581042709832011836>')
         .setStyle(ButtonStyle.Success),
       new ButtonBuilder()
         .setCustomId(`ticket_termos_recusar:${modalidade}:${member.id}:${parentCategoryId}`)
         .setLabel('Não concordo')
-        .setEmoji('❌')
+        .setEmoji('<:32687:1581064136744509641>')
         .setStyle(ButtonStyle.Danger)
     );
 
@@ -6443,7 +6443,7 @@ client.on('interactionCreate', async interaction => {
     if (interaction.isRepliable() && !interaction.replied && !interaction.deferred) {
       await interaction
         .reply({
-          content: '❌ Ocorreu um erro interno ao processar sua interação. Tente novamente.',
+          content: '<:32687:1581064136744509641> Ocorreu um erro interno ao processar sua interação. Tente novamente.',
           ephemeral: true
         })
         .catch(() => {});
