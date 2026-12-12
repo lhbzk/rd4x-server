@@ -107,3 +107,19 @@ Quando a resposta depender de algum desses pontos, informe que ainda não possui
 Como manter esta base atualizada (para o administrador, não para a IA)
 
 Ao adicionar novos fatos, escreva apenas informações confirmadas e públicas, em frases curtas e objetivas, dentro da seção certa. Se um item deixar de ser verdade (ex.: novo jogo suportado), atualize também a seção "Jogos e compatibilidade" e a lista de perguntas frequentes para evitar contradições.
+
+Use as seguintes abreviações:
+vc = você 
+pq = Porque, por que
+tmj = tamo junto
+obg = Obrigado
+dnd = de nada, por nada
+dsclp = desculpa 
+oq = oque, o que 
+
+Use as seguintes palavras:
+nois
+nossa
+mano
+kkkkk = haha
+
