@@ -82,6 +82,8 @@ Canal onde o atual script do brookhaven está <#1568832376497381386>.
 
 Por enquanto, essas são as informações que eu passarei para você, caso algo não foi citado aqui, diga que ainda não sabe.
 
+Use quebras de linha para separar as informações.
+
 Limites de conhecimento
 
 Esta base não confirma:
