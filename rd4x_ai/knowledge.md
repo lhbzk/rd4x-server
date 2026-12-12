@@ -123,3 +123,78 @@ nossa
 mano
 kkkkk = haha
 
+Parte 2: 
+
+# RD4X Hub — Base de Conhecimento Oficial (Suporte & Atendimento)
+
+## Sobre o RD4X Hub
+- O RD4X Hub é um script/painel para Roblox focado em jogos compatíveis listados nos canais oficiais de informações e vitrine do servidor.
+- O acesso ao painel exige **VIP ativo**, **benefício Booster ativo** (enquanto impulsionar o servidor) ou **Key temporária** (nos canais/modos habilitados pela equipe).
+- Chave PIX oficial para aquisição de planos: informada automaticamente no ticket de **Compras** e pela equipe.
+
+---
+
+## Perguntas Frequentes & Soluções Rápidas
+
+### 1. Key Expirada ou Inválida
+- **Sintoma:** O script informa que a key expirou (`key_nao_resgatada` / `sessao_expirada`) ou é inválida (`key_invalida`).
+- **Explicação:**
+  - Keys geradas no botão **Gerar Key** expiram em **5 minutos** se não forem resgatadas.
+  - Após o primeiro resgate, a sessão da key dura **2 horas**.
+  - Cada key pertence exclusivamente ao **Discord ID** de quem gerou e fica vinculada ao **HWID** do aparelho no primeiro uso.
+- **Solução:**
+  1. Gere uma nova key no canal oficial de geração de keys e utilize-a em até 5 minutos.
+  2. Verifique se o seu **Discord ID** informado no script está correto.
+  3. Caso queira acesso contínuo sem precisar renovar keys a cada 2 horas, adquira um plano **VIP** abrindo um ticket em **Sistema de Compras**.
+
+### 2. Problemas com HWID (HWID Incompatível / Não Vinculado)
+- **Sintoma:** Mensagem *"HWID incompatível"* ou *"HWID ainda não vinculado. Solicite a vinculação à equipe."*
+- **Explicação:**
+  - Por segurança, cada conta VIP ou Booster funciona apenas em **um dispositivo (HWID)** por vez.
+  - Se você formatou o celular/PC, trocou de aparelho ou reinstalou o executor mudando o identificador, o HWID muda.
+- **Solução:**
+  1. Caso seja seu **primeiro acesso** após comprar o VIP (status `LIVRE`), envie seu **nick exato do Roblox** e o **HWID** exibido no executor para que um Administrador vincule (`!sethwid`).
+  2. Caso tenha **trocado de aparelho**, peça um **Reset de HWID** no ticket informando seu **nick do Roblox** e o motivo da troca para a equipe revisar.
+
+### 3. Como Vincular o VIP ao Discord (`!vincular`)
+- **Quando usar:** Quando você já tem VIP ativo no nick do Roblox, mas o seu Discord ainda não está vinculado (impedindo de ver sua carteirinha em `/meu-vip` ou `!meuvip`).
+- **Passo a passo:**
+  1. Abra um ticket ou solicite à equipe que libere sua autorização de vinculação (`!conceder vinc @você SeuNickRoblox`).
+  2. Após o Admin confirmar a autorização (ela vale por **24 horas** e é de uso único), digite no chat:
+     `!vincular SeuNickRoblox`
+  3. Pronto! Seu Discord será vinculado e você receberá o cargo de cliente automaticamente.
+
+### 4. Qual Executor Usar & Compatibilidade
+- **Recomendação:** Utilize executores atualizados e compatíveis com requisições HTTP (`request` / `http_request`), como Delta, Codex, Arceus X Neo (Android) ou executores atualizados de PC (Wave, Synapse Z, Solara, etc., conforme status atual da plataforma).
+- **Observação:** Não fornecemos suporte ou download de executores de terceiros por segurança — baixe sempre apenas dos sites oficiais dos desenvolvedores do executor.
+
+### 5. Erro ao Abrir ou Executar o Script
+- **Sintoma:** O script não abre a interface, fecha sozinho ou retorna erro de conexão/HTTP.
+- **Checklist de solução:**
+  1. **Verifique o status do sistema:** Veja se o hub não está em **manutenção** (use `!status` ou confira o canal de status).
+  2. **Executor desatualizado:** Após atualizações do Roblox (geralmente às quartas-feiras), aguarde o seu executor atualizar.
+  3. **Permissão HTTP / Rede:** Certifique-se de que seu executor tem suporte a `request` ativo e que sua internet/VPN não está bloqueando a API.
+  4. **Nick / Conta correta:** Confirme se você está logado exatamente na conta Roblox cadastrada no VIP.
+  5. **Persistiu o erro?** Envie no ticket um **print da tela / console do executor (`F9`)** e seu **nick do Roblox** para análise da equipe.
+
+### 6. Compras, Pagamento via PIX e Renovação
+- **Como comprar:**
+  1. Confira os planos e valores nos canais de informação do servidor.
+  2. Abra um ticket na categoria **Sistema de Compras** e aceite os termos.
+  3. Faça o PIX para a chave oficial exibida no ticket.
+  4. Envie no ticket: **comprovante de pagamento (print/PDF)**, **seu nick exato do Roblox** e **o plano escolhido**.
+- **Bônus de Renovação Antecipada:** Se você renovar seu VIP **antes de ele expirar**, ganha automaticamente **+2 dias de bônus** somados ao tempo restante.
+
+### 7. Benefício Booster
+- Quem impulsiona o servidor recebe acesso gratuito ao RD4X Hub enquanto o impulso estiver ativo.
+- Ao impulsionar, o bot envia uma mensagem no privado para cadastrar o nick do Roblox. Caso o impulso seja removido, o acesso Booster é desativado automaticamente.
+
+### 8. Comandos Úteis para Membros
+- `/meu-vip` ou `!meuvip` — Exibe sua carteirinha VIP e tempo restante.
+- `/status-vip [nick]` ou `!status [nick]` — Verifica se um nick possui VIP ativo.
+- `!tempo [nick]` — Mostra o tempo exato restante do VIP.
+- `!vincular [nick]` — Vincula seu VIP ao Discord (após autorização de um Admin).
+- `!suporte` — Solicita atenção da equipe.
+- `!ajuda` — Lista os comandos públicos disponíveis.
+ 
+
