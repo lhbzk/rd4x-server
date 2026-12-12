@@ -3290,8 +3290,15 @@ async function construirEmbedCheck(nickBuscado) {
 ============================================================ */
 
 const RD4X_AI_MODEL = 'openai/gpt-oss-120b';
-const RD4X_AI_COOLDOWN = 4500;
-const RD4X_AI_FALHA_COOLDOWN_MS = 5 * 60 * 1000;
+const RD4X_AI_COOLDOWN = 2500; // CORREÇÃO: antes 4500; menos mensagens descartadas em silêncio.
+const RD4X_AI_FALHA_COOLDOWN_MS = 45 * 1000; // CORREÇÃO: antes 5 min; um erro isolado travava a IA por muito tempo.
+const avisoIaIndisponivelCooldown = new Map(); // CORREÇÃO: evita repetir o aviso de fallback.
+
+// CORREÇÃO: só bloqueia o provedor em erros que justificam (chave/limite/servidor), não em timeout ou resposta vazia.
+function erroJustificaBloqueio(err) {
+  const st = Number(err?.status || 0);
+  return st === 401 || st === 403 || st === 429 || st >= 500;
+}
 
 const rd4xAiCooldown = new Map();
 let cacheDocumentosAI = { conteudo: null, assinatura: '' };
@@ -3490,7 +3497,7 @@ async function consultarGroqRD4X(mensagens, { temperature = 0.7, maxTokens = 100
     'https://api.groq.com/openai/v1/chat/completions',
     {
       method: 'POST',
-      signal: AbortSignal.timeout(15000), // SEGURANÇA: timeout externo.
+      signal: AbortSignal.timeout(9000), // CORREÇÃO: timeout menor (antes 15s) para caber no limite total.
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${GROQ_API_KEY}`
@@ -3499,7 +3506,8 @@ async function consultarGroqRD4X(mensagens, { temperature = 0.7, maxTokens = 100
         model: RD4X_AI_MODEL,
         messages: mensagens,
         temperature,
-        max_tokens: maxTokens
+        max_tokens: maxTokens,
+        reasoning_effort: 'low' // CORREÇÃO: o raciocínio consumia os tokens e a resposta vinha vazia.
       })
     }
   );
@@ -3507,17 +3515,19 @@ async function consultarGroqRD4X(mensagens, { temperature = 0.7, maxTokens = 100
   const dados = await resposta.json().catch(() => ({}));
 
   if (!resposta.ok) {
-    throw new Error(
+    const e = new Error(
       `Groq HTTP ${resposta.status}: ${
         dados.error?.message || 'Erro desconhecido'
       }`
     );
+    e.status = resposta.status;
+    throw e;
   }
 
   const conteudo = dados.choices?.[0]?.message?.content;
 
   if (!conteudo || typeof conteudo !== 'string') {
-    throw new Error('A Groq retornou uma resposta vazia.');
+    throw new Error(`A Groq retornou uma resposta vazia (finish_reason: ${dados.choices?.[0]?.finish_reason || 'n/d'}).`);
   }
 
   groqIndisponivelAte = 0;
@@ -3545,14 +3555,15 @@ async function consultarGeminiRD4X(mensagens, { temperature = 0.7, maxTokens = 1
 
   const resposta = await fetch(url, {
     method: 'POST',
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(10000), // CORREÇÃO: antes 15s.
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY }, // SEGURANÇA: chave fora da URL.
     body: JSON.stringify({
       ...(systemParts ? { systemInstruction: { parts: [{ text: systemParts }] } } : {}),
       contents,
       generationConfig: {
         temperature,
-        maxOutputTokens: maxTokens
+        maxOutputTokens: maxTokens,
+        thinkingConfig: { thinkingBudget: 0 } // CORREÇÃO: evita que o "pensamento" consuma os tokens e deixe o texto vazio.
       }
     })
   });
@@ -3560,11 +3571,13 @@ async function consultarGeminiRD4X(mensagens, { temperature = 0.7, maxTokens = 1
   const dados = await resposta.json().catch(() => ({}));
 
   if (!resposta.ok) {
-    throw new Error(
+    const e = new Error(
       `Gemini HTTP ${resposta.status}: ${
         dados.error?.message || 'Erro desconhecido'
       }`
     );
+    e.status = resposta.status;
+    throw e;
   }
 
   const texto = dados.candidates?.[0]?.content?.parts
@@ -3573,7 +3586,7 @@ async function consultarGeminiRD4X(mensagens, { temperature = 0.7, maxTokens = 1
     .trim();
 
   if (!texto) {
-    throw new Error('O Gemini retornou uma resposta vazia.');
+    throw new Error(`O Gemini retornou uma resposta vazia (finishReason: ${dados.candidates?.[0]?.finishReason || 'n/d'}).`);
   }
 
   geminiIndisponivelAte = 0;
@@ -3588,7 +3601,7 @@ async function consultarRD4XAI(mensagens, opcoes = {}) {
       return await consultarGroqRD4X(mensagens, opcoes);
     } catch (err) {
       erroGroq = err;
-      groqIndisponivelAte = Date.now() + RD4X_AI_FALHA_COOLDOWN_MS;
+      if (erroJustificaBloqueio(err)) groqIndisponivelAte = Date.now() + RD4X_AI_FALHA_COOLDOWN_MS;
       logErro('RD4X AI', 'Groq falhou, alternando para Gemini:', err.message);
     }
   }
@@ -3597,7 +3610,7 @@ async function consultarRD4XAI(mensagens, opcoes = {}) {
     try {
       return await consultarGeminiRD4X(mensagens, opcoes);
     } catch (errGemini) {
-      geminiIndisponivelAte = Date.now() + RD4X_AI_FALHA_COOLDOWN_MS;
+      if (erroJustificaBloqueio(errGemini)) geminiIndisponivelAte = Date.now() + RD4X_AI_FALHA_COOLDOWN_MS;
       throw new Error(
         `Todas as APIs de IA falharam. Groq: ${erroGroq?.message || 'não configurada'} | Gemini: ${errGemini.message}`
       );
@@ -3930,10 +3943,10 @@ async function processarTicketRD4XAI(message) {
     const respostaBruta = await Promise.race([
       consultarRD4XAI(mensagens, {
         temperature: 0.5,
-        maxTokens: 900
+        maxTokens: 2000 // CORREÇÃO: antes 900.
       }),
       new Promise((_, reject) =>
-        setTimeout(() => reject(new Error('Timeout na resposta da IA (20s).')), 20000)
+        setTimeout(() => reject(new Error('Timeout na resposta da IA (24s).')), 24000) // CORREÇÃO: maior que Groq(9s)+Gemini(10s).
       )
     ]);
 
@@ -3972,6 +3985,7 @@ async function processarTicketRD4XAI(message) {
 }
 
 async function processarMensagemRD4XAI(message) {
+  let typingTimer = null; // CORREÇÃO: mantém "digitando" só enquanto processa e sempre limpa no final.
   try {
     if (!GROQ_API_KEY && !GEMINI_API_KEY) {
       logErro('RD4X AI', 'Nenhuma API de IA (GROQ_API_KEY / GEMINI_API_KEY) configurada.');
@@ -4015,6 +4029,7 @@ async function processarMensagemRD4XAI(message) {
     rd4xAiCooldown.set(chaveCooldown, Date.now());
 
     await canal.sendTyping().catch(() => {});
+    typingTimer = setInterval(() => canal.sendTyping().catch(() => {}), 8000);
 
     // Recupera algumas mensagens anteriores da mesma conversa.
     let historico = [];
@@ -4055,7 +4070,13 @@ async function processarMensagemRD4XAI(message) {
       }
     ];
 
-    const conteudo = await consultarRD4XAI(mensagens);
+    // CORREÇÃO: limite total e mais tokens (antes sem limite e com 1000 tokens, o que truncava o JSON).
+    const conteudo = await Promise.race([
+      consultarRD4XAI(mensagens, { temperature: 0.5, maxTokens: 2000 }),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('Timeout na resposta da IA (24s).')), 24000)
+      )
+    ]);
 
     // Remove cercas de código caso o modelo as envie.
     const limpo = conteudo
@@ -4063,28 +4084,41 @@ async function processarMensagemRD4XAI(message) {
       .replace(/\s*```$/, '')
       .trim();
 
-    // Extrai o objeto JSON da resposta.
+    // CORREÇÃO: leitura tolerante (JSON truncado, quebras de linha literais ou texto puro).
+    const categoriasPermitidas = ['SUGESTAO', 'PERGUNTA', 'CONVERSA', 'FORA_ESCOPO'];
+    let categoria = '';
+    let respostaBruta = '';
     const inicio = limpo.indexOf('{');
     const fim = limpo.lastIndexOf('}');
 
-    if (inicio === -1 || fim === -1 || fim <= inicio) {
-      throw new Error('A resposta da IA não contém JSON válido.');
+    if (inicio !== -1 && fim > inicio) {
+      const fatia = limpo.slice(inicio, fim + 1);
+      try {
+        const obj = JSON.parse(fatia);
+        categoria = String(obj.categoria || '').toUpperCase();
+        respostaBruta = String(obj.resposta || '');
+      } catch {
+        const mc = fatia.match(/"categoria"\s*:\s*"([^"]*)"/i);
+        const mr = fatia.match(/"resposta"\s*:\s*"((?:\\.|[^"\\])*)"/);
+        if (mc) categoria = mc[1].toUpperCase();
+        if (mr) {
+          try { respostaBruta = JSON.parse(`"${mr[1]}"`); }
+          catch { respostaBruta = mr[1].replace(/\\n/g, '\n').replace(/\\"/g, '"'); }
+        }
+      }
     }
 
-    const resultado = JSON.parse(limpo.slice(inicio, fim + 1));
+    if (!respostaBruta.trim()) {
+      const mr2 = limpo.match(/"resposta"\s*:\s*"((?:\\.|[^"\\])*)/); // JSON cortado no meio
+      if (mr2) respostaBruta = mr2[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+      else if (inicio === -1) respostaBruta = limpo; // a IA respondeu em texto puro
+    }
 
-    const categoriasPermitidas = [
-      'SUGESTAO',
-      'PERGUNTA',
-      'CONVERSA',
-      'FORA_ESCOPO'
-    ];
+    if (!categoriasPermitidas.includes(categoria)) categoria = 'CONVERSA'; // sem ping de admin se a categoria vier inválida
+    const resposta = String(respostaBruta || '').replace(/@everyone|@here/gi, '[menção removida]').replace(/<@!?\d+>|<@&\d+>/g, '[menção removida]').trim();
 
-    const categoria = String(resultado.categoria || '').toUpperCase();
-    const resposta = String(resultado.resposta || '').replace(/@everyone|@here/gi, '[menção removida]').replace(/<@!?\d+>|<@&\d+>/g, '[menção removida]').trim();
-
-    if (!categoriasPermitidas.includes(categoria) || !resposta) {
-      throw new Error('A IA retornou uma categoria ou resposta inválida.');
+    if (!resposta) {
+      throw new Error('A IA retornou uma resposta vazia ou ilegível.');
     }
 
     // Só encaminha sugestões de publicações iniciais aos administradores.
@@ -4115,6 +4149,18 @@ async function processarMensagemRD4XAI(message) {
       'Falha ao processar mensagem:',
       error
     );
+
+    // CORREÇÃO: em vez de ficar em silêncio, avisa o usuário (no máximo 1 aviso/60s por canal).
+    const chaveAvisoSug = `sug:${message.channel.id}`;
+    if (Date.now() - (avisoIaIndisponivelCooldown.get(chaveAvisoSug) || 0) > 60000) {
+      avisoIaIndisponivelCooldown.set(chaveAvisoSug, Date.now());
+      await message.reply({
+        content: '⚠️ Não consegui processar sua mensagem agora. Tente novamente em instantes.',
+        allowedMentions: { repliedUser: false }
+      }).catch(() => {});
+    }
+  } finally {
+    if (typingTimer) clearInterval(typingTimer);
   }
 }
 
@@ -4361,14 +4407,19 @@ client.on('messageCreate', async message => {
     ticketsAtivos.set(message.channel.id, dados);
     syncDB();
 
-    await processarTicketRD4XAI(message);
+    const iaRespondeu = await processarTicketRD4XAI(message);
 
     // Mensagem automática: enviada com IA funcionando ou não.
     const ehComandoPrefixo = message.content?.trim().startsWith('!');
     const ticketAssumido = Boolean(dados.assumidoPor);
     const autorEhAdmin = isAdmin(message.member, message.author.id);
 
-    if (!ehComandoPrefixo && message.attachments.size > 0 && !ticketAssumido && !autorEhAdmin) {
+    // CORREÇÃO: se a IA não respondeu (falha/indisponível), avisa também em mensagens de texto (com limite de 1 aviso/60s por canal).
+    const chaveAviso = message.channel.id;
+    const podeAvisarFalha = iaRespondeu === false && !ticketsFechando.has(message.channel.id) && Date.now() - (avisoIaIndisponivelCooldown.get(chaveAviso) || 0) > 60000;
+
+    if (!ehComandoPrefixo && !ticketAssumido && !autorEhAdmin && (message.attachments.size > 0 || podeAvisarFalha)) {
+      avisoIaIndisponivelCooldown.set(chaveAviso, Date.now());
       await message
         .reply('Aguarde um momento, você já vai ser respondido! ⌛')
         .catch(() => {});
