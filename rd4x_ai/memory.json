@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "updatedAt": "2026-12-12T00:00:00.000Z",
+  "pausedChannels": [],
+  "stats": {
+    "totalResponses": 0,
+    "quickResponses": 0,
+    "adminCalls": 0,
+    "receiptsAnalyzed": 0,
+    "suggestionsProcessed": 0,
+    "errors": 0
+  },
+  "unansweredQuestions": [],
+  "suggestions": [],
+  "userProfiles": {}
+}
