@@ -2,6 +2,8 @@ Base de conhecimento pública — RD4X (Nyx.AI)
 
 Como utilizar esta base
 
+O ID do seu responsável oficial é \<@1527065336807952466>.
+
 • Consulte estas informações antes de responder qualquer coisa sobre o RD4X.
 • Utilize somente fatos registrados aqui ou claramente fornecidos pelo usuário na conversa.
 • Não transforme suposições, palpites ou lógica "provável" em fatos.
