@@ -136,7 +136,6 @@ const ID_DONO = envTexto('ID_DONO');
 // NOVO: cargo de Dono (opcional). Quem tiver este cargo também conta como Dono.
 const ID_CARGO_DONO = envTexto('ID_CARGO_DONO');
 const ID_CARGO_ADMIN = envTexto('ID_CARGO_ADMIN');
-const ID_CARGO_ADMIN_GERAL = '1581858636253364415';
 const ID_CARGO_CLIENTE = envTexto('ID_CARGO_CLIENTE');
 const ID_CARGO_BOOSTER = envTexto('ID_CARGO_BOOSTER');
 const ID_CANAL_BOOSTER = envTexto('ID_CANAL_BOOSTER');
@@ -387,8 +386,7 @@ const DEFAULT_DB = {
   avaliacoesPendentes: {},
   painelStatus: { messageId: null },
   vincularAutorizados: {},
-  boosterAccess: {},
-  punicoes: []
+  boosterAccess: {}
 };
 
 function loadDB() {
@@ -656,45 +654,6 @@ function isOwner(userId, member = null) {
   return false;
 }
 
-const CODIGOS_PUNICAO = {"184": "Banimento permanente", "729": "Banimento temporário", "493": "Blacklist", "861": "Tentativa de burlar blacklist", "275": "Uso de conta alternativa para evasão", "638": "Infração das regras", "917": "Abuso de permissões", "352": "Spam ou flood", "806": "Assédio ou ofensas", "241": "Desrespeito à equipe", "593": "Exploração de falhas", "718": "Acesso não autorizado", "426": "Manipulação de requisições", "953": "Fraude em compras", "167": "Falsificação de comprovante", "584": "Abuso de benefícios VIP", "392": "Divulgação não autorizada", "845": "Divulgação de informações internas", "631": "Abuso de tickets", "276": "Conduta administrativa inadequada", "904": "Atividade suspeita", "318": "Tentativa de invasão", "752": "Violação dos termos de uso", "469": "Manipulação de whitelist", "823": "Revogação de benefícios"};
-function podeAplicarPunicao(member, userId, codigo, acao) {
-  if (isOwner(userId, member)) return true;
-  if (acao === 'ban' || acao === 'ban-temp') return Boolean(member?.roles?.cache?.has(ID_CARGO_ADMIN_GERAL));
-  if (codigo === '631') return Boolean(ID_CARGO_ADMIN && member?.roles?.cache?.has(ID_CARGO_ADMIN));
-  return Boolean(member?.roles?.cache?.has(ID_CARGO_ADMIN_GERAL));
-}
-function obterDuracaoModeracao(texto) {
-  const m = String(texto || '').trim().toLowerCase().match(/^(\d{1,5})(m|min|h|d|w)?$/);
-  if (!m) return null;
-  const n = Number(m[1]), u = m[2] || 'd';
-  const ms = n * (u === 'm' || u === 'min' ? 60000 : u === 'h' ? 3600000 : u === 'w' ? 604800000 : 86400000);
-  return Number.isSafeInteger(ms) && ms > 0 && ms <= 365 * 86400000 ? ms : null;
-}
-function registrarPunicao(dados) {
-  if (!Array.isArray(db.punicoes)) db.punicoes = [];
-  const registro = { id: crypto.randomUUID(), criadoEm: new Date().toISOString(), status: 'registrada', ...dados };
-  db.punicoes.push(registro);
-  if (db.punicoes.length > 10000) db.punicoes.splice(0, db.punicoes.length - 10000);
-  saveDB(true); return registro;
-}
-async function processarBanimentosTemporarios() {
-  if (!Array.isArray(db.punicoes)) db.punicoes = [];
-  for (const p of db.punicoes) {
-    if (p?.acao !== 'ban-temp' || p.status !== 'ativa' || !Number.isFinite(Number(p.expiraEm)) || Number(p.expiraEm) > Date.now()) continue;
-    const guild = client.guilds.cache.get(p.guildId) || await client.guilds.fetch(p.guildId).catch(() => null);
-    if (!guild) continue;
-    try {
-      await guild.bans.remove(p.alvoId, 'Fim do banimento temporário RD4X');
-      p.status = 'expirada'; p.expiradaEm = new Date().toISOString(); saveDB(true);
-      await enviarLogDiscord({ titulo: 'Banimento temporário encerrado', cor: COR.ok,
-        campos: [{ name: 'Membro', value: `<@${p.alvoId}> (\`${p.alvoId}\`)`, inline: true },
-          { name: 'Código', value: `\`${p.codigo}\` — ${p.motivo}`, inline: true }] });
-    } catch (e) {
-      if (Number(e?.code) === 10026) { p.status = 'expirada'; p.expiradaEm = new Date().toISOString(); saveDB(true); }
-      else logErro('MODERACAO', `Falha ao remover ban temporário de ${p.alvoId}:`, e);
-    }
-  }
-}
 function obterAcessoBooster(discordId) {
   return db.boosterAccess?.[String(discordId)] || null;
 }
@@ -3335,45 +3294,6 @@ client.once('ready', async () => {
           .setDescription('Abre sua carteirinha VIP, status de HWID e opções exclusivas.')
           .toJSON(),
         new SlashCommandBuilder()
-          .setName('punir')
-          .setDescription('Aplica ou registra uma punição de moderação.')
-          .addStringOption(o => o.setName('acao').setDescription('Ação').setRequired(true).addChoices(
-            { name: 'Banimento permanente', value: 'ban' }, { name: 'Banimento temporário', value: 'ban-temp' },
-            { name: 'Expulsar (kick)', value: 'kick' }, { name: 'Castigo (timeout)', value: 'timeout' },
-            { name: 'Aviso', value: 'aviso' }, { name: 'Apenas registrar', value: 'registrar' }
-          ))
-          .addUserOption(o => o.setName('membro').setDescription('Membro alvo').setRequired(true))
-          .addStringOption(o => o.setName('codigo').setDescription('Código da punição').setRequired(true).addChoices(
-                { name: 'Banimento permanente (184)', value: '184' },
-                { name: 'Banimento temporário (729)', value: '729' },
-                { name: 'Blacklist (493)', value: '493' },
-                { name: 'Tentativa de burlar blacklist (861)', value: '861' },
-                { name: 'Uso de conta alternativa para evasão (275)', value: '275' },
-                { name: 'Infração das regras (638)', value: '638' },
-                { name: 'Abuso de permissões (917)', value: '917' },
-                { name: 'Spam ou flood (352)', value: '352' },
-                { name: 'Assédio ou ofensas (806)', value: '806' },
-                { name: 'Desrespeito à equipe (241)', value: '241' },
-                { name: 'Exploração de falhas (593)', value: '593' },
-                { name: 'Acesso não autorizado (718)', value: '718' },
-                { name: 'Manipulação de requisições (426)', value: '426' },
-                { name: 'Fraude em compras (953)', value: '953' },
-                { name: 'Falsificação de comprovante (167)', value: '167' },
-                { name: 'Abuso de benefícios VIP (584)', value: '584' },
-                { name: 'Divulgação não autorizada (392)', value: '392' },
-                { name: 'Divulgação de informações internas (845)', value: '845' },
-                { name: 'Abuso de tickets (631)', value: '631' },
-                { name: 'Conduta administrativa inadequada (276)', value: '276' },
-                { name: 'Atividade suspeita (904)', value: '904' },
-                { name: 'Tentativa de invasão (318)', value: '318' },
-                { name: 'Violação dos termos de uso (752)', value: '752' },
-                { name: 'Manipulação de whitelist (469)', value: '469' },
-                { name: 'Revogação de benefícios (823)', value: '823' }
-          ))
-          .addStringOption(o => o.setName('duracao').setDescription('Duração: 30m, 2h, 7d, 1w').setRequired(false))
-          .addStringOption(o => o.setName('detalhes').setDescription('Detalhes ou evidências').setRequired(false))
-          .toJSON(),
-        new SlashCommandBuilder()
           .setName('ia')
           .setDescription('Gerencia a IA do RD4X Hub (Admin).')
           .addSubcommand(sub =>
@@ -3407,7 +3327,6 @@ client.once('ready', async () => {
 
   if (!loopsBackgroundIniciados) {
     loopsBackgroundIniciados = true;
-    setInterval(() => processarBanimentosTemporarios().catch(e => logErro('MODERACAO', 'Erro no ciclo de banimentos temporários:', e)), 30 * 1000);
     let i = 0;
 
     // Reconcilia periodicamente os benefícios já registrados para evitar acesso
@@ -8351,88 +8270,6 @@ client.on('guildMemberUpdate', async (oldMember, newMember) => {
 
 client.on('interactionCreate', async interaction => {
   try {
-    if (interaction.isChatInputCommand() && interaction.commandName === 'punir') {
-      if (!interaction.inGuild()) return interaction.reply({ content: 'Use este comando dentro do servidor.', ephemeral: true });
-      const acao = interaction.options.getString('acao', true);
-      const alvo = interaction.options.getUser('membro', true);
-      const codigo = interaction.options.getString('codigo', true);
-      const duracaoTexto = interaction.options.getString('duracao');
-      const detalhes = String(interaction.options.getString('detalhes') || '').trim().slice(0, 800);
-      const motivo = CODIGOS_PUNICAO[codigo];
-      if (!motivo) return interaction.reply({ content: 'Código inválido.', ephemeral: true });
-
-      const executor = await interaction.guild.members.fetch(interaction.user.id).catch(() => null);
-      if (!executor || !podeAplicarPunicao(executor, interaction.user.id, codigo, acao)) {
-        const necessario = codigo === '631' && acao !== 'ban' && acao !== 'ban-temp' ? 'Admin' : 'Admin_Geral';
-        return interaction.reply({ content: `Sem permissão. Cargo necessário: **${necessario}** ou Dono.`, ephemeral: true });
-      }
-      if (alvo.bot || alvo.id === interaction.user.id) return interaction.reply({ content: 'Não é permitido punir bots ou a si mesmo.', ephemeral: true });
-      const guild = interaction.guild;
-      if (isOwner(alvo.id)) return interaction.reply({ content: 'O Dono não pode ser punido.', ephemeral: true });
-      const membro = await guild.members.fetch(alvo.id).catch(() => null);
-      if (membro && (membro.id === guild.ownerId || (!isOwner(interaction.user.id, executor) && membro.roles.highest.comparePositionTo(executor.roles.highest) >= 0))) {
-        return interaction.reply({ content: 'Você não pode punir o dono ou alguém com cargo igual/superior ao seu.', ephemeral: true });
-      }
-      if (acao !== 'ban' && acao !== 'ban-temp' && !membro) return interaction.reply({ content: 'O membro não está no servidor. Use banimento para usuários ausentes.', ephemeral: true });
-      const precisaDuracao = acao === 'ban-temp' || acao === 'timeout';
-      const duracaoMs = precisaDuracao ? obterDuracaoModeracao(duracaoTexto) : null;
-      if (precisaDuracao && !duracaoMs) return interaction.reply({ content: 'Duração inválida. Exemplos: `30m`, `2h`, `7d` ou `1w`.', ephemeral: true });
-      if (acao === 'timeout' && duracaoMs > 28 * 86400000) return interaction.reply({ content: 'Timeout aceita no máximo 28 dias.', ephemeral: true });
-      if (acao === 'ban' && codigo !== '184') return interaction.reply({ content: 'Ban permanente exige o código 184.', ephemeral: true });
-      if (acao === 'ban-temp' && codigo !== '729') return interaction.reply({ content: 'Ban temporário exige o código 729.', ephemeral: true });
-
-      await interaction.deferReply({ ephemeral: true });
-      const razao = `[${codigo}] ${motivo}${detalhes ? ` | ${detalhes}` : ''} | Aplicado por ${interaction.user.tag}`;
-      let expiraEm = acao === 'ban-temp' ? Date.now() + duracaoMs : null;
-      try {
-        if (acao === 'ban' || acao === 'ban-temp') {
-          const botMember = await guild.members.fetchMe();
-          if (!botMember.permissions.has(PermissionFlagsBits.BanMembers)) return interaction.editReply('O bot não possui a permissão Banir membros.');
-          await guild.members.ban(alvo.id, { reason: razao });
-        } else if (acao === 'kick') {
-          if (!membro.kickable) return interaction.editReply('O bot não tem permissão ou hierarquia para expulsar este membro.');
-          await membro.kick(razao);
-        } else if (acao === 'timeout') {
-          if (!membro.moderatable) return interaction.editReply('O bot não tem permissão ou hierarquia para aplicar timeout.');
-          await membro.timeout(duracaoMs, razao);
-          expiraEm = Date.now() + duracaoMs;
-        } else if (!['aviso','registrar'].includes(acao)) {
-          return interaction.editReply('Ação desconhecida.');
-        }
-      } catch (e) {
-        logErro('MODERACAO', `Falha ao aplicar ${acao} em ${alvo.id}:`, e);
-        return interaction.editReply(`Falha ao aplicar a punição. Verifique permissões e hierarquia. (${e?.code || 'erro'})`);
-      }
-
-      const registro = registrarPunicao({
-        guildId: guild.id, alvoId: alvo.id, alvoTag: alvo.tag,
-        executorId: interaction.user.id, executorTag: interaction.user.tag,
-        acao, codigo, motivo, detalhes, duracaoMs, expiraEm,
-        status: acao === 'ban-temp' ? 'ativa' : 'registrada'
-      });
-      await enviarLogDiscord({
-        titulo: 'Nova punição — RD4X',
-        cor: ['ban','ban-temp'].includes(acao) ? COR.erro : acao === 'aviso' ? COR.aviso : COR.padrao,
-        thumbnail: alvo.displayAvatarURL(),
-        campos: [
-          { name: 'Membro', value: `<@${alvo.id}> (\`${alvo.id}\`)`, inline: true },
-          { name: 'Ação', value: acao, inline: true },
-          { name: 'Código', value: `\`${codigo}\` — ${motivo}`, inline: false },
-          { name: 'Aplicado por', value: `${interaction.user.tag} (\`${interaction.user.id}\`)`, inline: true },
-          { name: 'Detalhes', value: detalhes || 'Não informado', inline: false },
-          ...(duracaoMs ? [{ name: 'Duração', value: formatarDuracaoMs(duracaoMs), inline: true }] : []),
-          ...(expiraEm ? [{ name: 'Expira', value: `<t:${Math.floor(expiraEm/1000)}:F>`, inline: true }] : []),
-          { name: 'Registro', value: `\`${registro.id}\``, inline: false }
-        ]
-      });
-      if (acao === 'aviso') {
-        await alvo.send({ embeds: [new EmbedBuilder().setTitle('Aviso de moderação — RD4X').setColor(COR.aviso)
-          .setDescription(`Você recebeu um aviso em **${guild.name}**.\n**Motivo:** ${motivo}\n**Código:** ${codigo}\n**Detalhes:** ${detalhes || 'Não informado'}`)
-          .setTimestamp()] }).catch(() => null);
-      }
-      audit(interaction.user.tag, `moderation_${acao}`, alvo.id, { codigo, punishmentId: registro.id });
-      return interaction.editReply(`Punição **${acao}** registrada/aplicada.\nMembro: **${alvo.tag}**\nCódigo: \`${codigo}\` — ${motivo}\nID: \`${registro.id}\``);
-    }
     if (await tratarInteracaoAvaliacao(interaction)) return;
 
     if (interaction.isButton() && interaction.customId === 'rd4x_boost_cadastro') {
