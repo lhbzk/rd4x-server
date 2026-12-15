@@ -142,7 +142,18 @@ const ID_CANAL_BOOSTER = envTexto('ID_CANAL_BOOSTER');
 // NOVO: cargo que o usuário recebe ao se verificar (usado para saber quais canais a IA pode ler)
 const ID_CARGO_MEMBRO = envTexto('ID_CARGO_MEMBRO');
 const CHAVE_PIX = envTexto('CHAVE_PIX');
-const ID_CANAL_LOGS = envTexto('ID_CANAL_LOGS');
+const ID_CANAL_LOGS = envTexto('ID_CANAL_LOGS'); // LEGADO: só é usado como reserva se um canal novo não existir.
+// Canais de log separados por assunto (os IDs abaixo já são os padrões; pode sobrescrever por variável de ambiente).
+const CANAIS_LOGS = {
+  seguranca: envTexto('ID_CANAL_LOGS_SEGURANCA', '1582137807126663358'), // Keys, HWID, Roblox, blacklist
+  vip: envTexto('ID_CANAL_LOGS_VIP', '1582138059972149448'),             // VIP + Tickets (tópicos, transcripts)
+  moderacao: envTexto('ID_CANAL_LOGS_MODERACAO', '1582138311110033418'), // Comandos de moderação, avisos, membros, mensagens
+  sistema: envTexto('ID_CANAL_LOGS_SISTEMA', '1582138631005671615')      // Bot, manutenção, backup, admin
+};
+CANAIS_LOGS.tickets = CANAIS_LOGS.vip; // Tickets ficam junto do canal de VIP.
+const IDS_CANAIS_LOGS = [...new Set([CANAIS_LOGS.seguranca, CANAIS_LOGS.vip, CANAIS_LOGS.moderacao, CANAIS_LOGS.sistema, ID_CANAL_LOGS].filter(Boolean))];
+// Cargo do Admin Geral: acesso a todos os comandos de administração do servidor (moderação, cargos, canais...).
+const ID_CARGO_ADMIN_GERAL = envTexto('ID_CARGO_ADMIN_GERAL');
 const ID_CANAL_LOGS_ARCLO = envTexto('ID_CANAL_LOGS_ARCLO');
 const ID_CANAL_AVALIACOES = envTexto('ID_CANAL_AVALIACOES');
 const ID_CANAL_GERAR = envTexto('ID_CANAL_GERAR');
@@ -224,7 +235,7 @@ const LOGS_TOPICO_ARQUIVAR_MIN = (() => {
 (function validarVariaveisDeAmbiente() {
   const erros = [];
 
-  const obrigatorias = ['DISCORD_TOKEN', 'ID_DONO', 'ID_CARGO_ADMIN', 'ID_CANAL_LOGS', 'CHAVE_PIX', 'CREATOR_SECRET_KEY', 'RESPONSE_SIGNING_SECRET', 'SESSION_SIGNING_SECRET', 'BACKUP_ENCRYPTION_KEY', 'CREATOR_ROBLOX_ID'];
+  const obrigatorias = ['DISCORD_TOKEN', 'ID_DONO', 'ID_CARGO_ADMIN', 'CHAVE_PIX', 'CREATOR_SECRET_KEY', 'RESPONSE_SIGNING_SECRET', 'SESSION_SIGNING_SECRET', 'BACKUP_ENCRYPTION_KEY', 'CREATOR_ROBLOX_ID'];
   if (!API_SECRET_KEY) erros.push('API_SECRET_KEY ou WORKER_API_KEY não está definida.');
   for (const nome of ['API_SECRET_KEY', 'CREATOR_SECRET_KEY', 'RESPONSE_SIGNING_SECRET', 'SESSION_SIGNING_SECRET']) {
     const valor = nome === 'API_SECRET_KEY' ? API_SECRET_KEY : nome === 'CREATOR_SECRET_KEY' ? CREATOR_SECRET_KEY : nome === 'RESPONSE_SIGNING_SECRET' ? RESPONSE_SIGNING_SECRET : SESSION_SIGNING_SECRET;
@@ -252,6 +263,11 @@ const LOGS_TOPICO_ARQUIVAR_MIN = (() => {
     ID_CARGO_MEMBRO,
     ID_CANAL_BOOSTER,
     ID_CANAL_LOGS,
+    ID_CARGO_ADMIN_GERAL,
+    ID_CANAL_LOGS_SEGURANCA: CANAIS_LOGS.seguranca,
+    ID_CANAL_LOGS_VIP: CANAIS_LOGS.vip,
+    ID_CANAL_LOGS_MODERACAO: CANAIS_LOGS.moderacao,
+    ID_CANAL_LOGS_SISTEMA: CANAIS_LOGS.sistema,
     ID_CANAL_LOGS_ARCLO,
     ID_CANAL_AVALIACOES,
     ID_CANAL_GERAR,
@@ -310,15 +326,48 @@ function logErro(categoria, mensagem, erro = null) {
   }
 }
 
-async function obterCanalLogs(guild = null) {
-  if (!ID_CANAL_LOGS || !client?.isReady()) return null;
+async function obterCanalLogs(guild = null, tipo = 'tickets') {
+  if (!client?.isReady()) return null;
   const alvoGuild = guild || (await getGuild());
-  return (
-    client.channels.cache.get(ID_CANAL_LOGS) ||
-    (alvoGuild ? await alvoGuild.channels.fetch(ID_CANAL_LOGS).catch(() => null) : null)
-  );
+  const ids = [CANAIS_LOGS[tipo], ID_CANAL_LOGS].filter(Boolean);
+  for (const id of [...new Set(ids)]) {
+    const canal =
+      client.channels.cache.get(id) ||
+      (alvoGuild ? await alvoGuild.channels.fetch(id).catch(() => null) : null);
+    if (canal) return canal;
+  }
+  return null;
 }
 
+// Thread diária ("📜 Atividade — dd/mm/aaaa") para eventos muito frequentes, sem poluir o canal principal.
+const threadsDiariasLog = new Map();
+async function obterThreadDiariaLog(canal) {
+  if (!canal?.threads || typeof canal.threads.create !== 'function') return null;
+  const hoje = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' });
+  const nome = `📜 Atividade — ${hoje}`;
+  const chave = `${canal.id}:${nome}`;
+
+  let thread = threadsDiariasLog.get(chave) ? canal.threads.cache.get(threadsDiariasLog.get(chave)) : null;
+  if (!thread) {
+    const ativas = await canal.threads.fetchActive().catch(() => null);
+    thread = ativas?.threads?.find(t => t.name === nome) || null;
+  }
+  if (!thread) {
+    thread = await canal.threads.create({
+      name: nome,
+      autoArchiveDuration: 1440,
+      type: ChannelType.PublicThread,
+      reason: 'Thread diária de atividade dos logs'
+    }).catch(() => null);
+  }
+  if (!thread) return null;
+  if (thread.archived) await thread.setArchived(false).catch(() => {});
+  threadsDiariasLog.set(chave, thread.id);
+  return thread;
+}
+
+// canal: 'seguranca' | 'vip' | 'tickets' | 'moderacao' | 'sistema' (padrão).
+// thread: true → envia na thread diária do canal (para eventos muito frequentes).
 async function enviarLogDiscord({
   titulo,
   descricao = '',
@@ -326,19 +375,15 @@ async function enviarLogDiscord({
   cor = 0xff0033,
   campos = [],
   thumbnail = null,
-  footer = 'RD4X Hub • Sistema de Logs'
+  footer = 'RD4X Hub • Sistema de Logs',
+  canal: tipoCanal = 'sistema',
+  thread = false
 }) {
   try {
-    // SEGURANÇA: deduplica logs idênticos por 60s e agrega a contagem no próximo envio.
-    const resumoChave = crypto.createHash('sha256').update(`${titulo}|${(campos || []).slice(0,1).map(c => `${c.name}:${c.value}`).join('|')}`).digest('hex');
-    const anteriorLog = logThrottle.get(`discord:${resumoChave}`);
-    if (anteriorLog && Date.now() - anteriorLog.at < 60000) { anteriorLog.count++; return; }
-    const agregado = anteriorLog?.count || 0;
-    logThrottle.set(`discord:${resumoChave}`, { at: Date.now(), count: 0 });
     // Busca no Discord os usuários mencionados que ainda não estão no cache, para exibir o nome.
     await mencoesParaNome([titulo, descricao, description, footer, ...(campos || []).flatMap(c => [c?.name, c?.value])].join(' ')).catch(() => {});
     const seguroEmbed = v => mencoesParaNomeSync(v).replace(/`/g, 'ˋ');
-    const canal = await obterCanalLogs();
+    const canal = await obterCanalLogs(null, tipoCanal);
     if (!canal || typeof canal.send !== 'function') return;
 
     const embed = new EmbedBuilder()
@@ -350,10 +395,12 @@ async function enviarLogDiscord({
     const textoDescricao = descricao || description;
     if (textoDescricao) embed.setDescription(seguroEmbed(textoDescricao).slice(0, 4000));
     if (Array.isArray(campos) && campos.length > 0) embed.addFields(campos.slice(0, 25).map(c => ({ name: seguroEmbed(c.name).slice(0, 256), value: seguroEmbed(c.value).slice(0, 1024) || '—', inline: Boolean(c.inline) })));
-    if (agregado > 0) embed.addFields({ name: 'Eventos agrupados', value: String(agregado + 1), inline: true });
     if (thumbnail) embed.setThumbnail(thumbnail);
 
-    await canal.send({ embeds: [embed] }).catch(() => {});
+    let destino = canal;
+    if (thread) destino = (await obterThreadDiariaLog(canal).catch(() => null)) || canal;
+
+    await destino.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
   } catch (err) {
     logErro('DISCORD_LOG', 'Falha ao enviar embed de log no Discord:', err);
   }
@@ -386,7 +433,15 @@ const DEFAULT_DB = {
   avaliacoesPendentes: {},
   painelStatus: { messageId: null },
   vincularAutorizados: {},
-  boosterAccess: {}
+  boosterAccess: {},
+  modConfig: {},
+  modAcoes: [],
+  modHistorico: {},
+  modNotas: {},
+  modTemp: [],
+  modLembretes: [],
+  modLocks: {},
+  modOcultos: {}
 };
 
 function loadDB() {
@@ -413,6 +468,9 @@ function loadDB() {
 }
 
 let db = loadDB();
+for (const [chave, padrao] of Object.entries({ modConfig: {}, modAcoes: [], modHistorico: {}, modNotas: {}, modTemp: [], modLembretes: [], modLocks: {}, modOcultos: {} })) {
+  if (!db[chave] || typeof db[chave] !== 'object') db[chave] = padrao;
+}
 if (!db.vincularAutorizados || typeof db.vincularAutorizados !== 'object') db.vincularAutorizados = {};
 if (!db.boosterAccess || typeof db.boosterAccess !== 'object') db.boosterAccess = {};
 const cooldownSuporte = new Map();
@@ -620,7 +678,16 @@ function incident(type, severity, details = {}) {
 function isAdmin(member, userId) {
   return (
     isOwner(userId, member) ||
-    Boolean(ID_CARGO_ADMIN && member?.roles?.cache?.has(ID_CARGO_ADMIN))
+    Boolean(ID_CARGO_ADMIN && member?.roles?.cache?.has(ID_CARGO_ADMIN)) ||
+    Boolean(ID_CARGO_ADMIN_GERAL && member?.roles?.cache?.has(ID_CARGO_ADMIN_GERAL)) // Admin Geral também usa os comandos de tickets/VIP.
+  );
+}
+
+// Admin Geral = Dono OU cargo ID_CARGO_ADMIN_GERAL. Só eles usam os comandos de moderação do servidor.
+function isAdminGeral(member, userId) {
+  return (
+    isOwner(userId, member) ||
+    Boolean(ID_CARGO_ADMIN_GERAL && member?.roles?.cache?.has(ID_CARGO_ADMIN_GERAL))
   );
 }
 
@@ -1292,7 +1359,7 @@ setInterval(() => {
       manutencaoTickets = null;
       syncDB();
       audit('SISTEMA', 'ticket_maintenance_end', 'auto', { por: anterior.por });
-      enviarLogDiscord({
+      enviarLogDiscord({ canal: 'tickets',
         titulo: `${E.ok} Manutenção de Tickets Encerrada`,
         descricao: 'O tempo configurado terminou e a abertura de tickets foi liberada automaticamente.',
         cor: COR.ok,
@@ -1352,7 +1419,7 @@ async function notificarSuspeitaHWID(nick, hwidTentativa, hwidRegistrado, ip = '
   if (repetido) anterior.count++;
   else { logThrottle.set(chave, { at: Date.now(), count: 1 }); const mascarar = v => { const x=String(v||''); return x.length<=8 ? '****' : `${x.slice(0,4)}***${x.slice(-3)}`; }; incident('hwid_mismatch', 'high', { nick: mascarar(nick), hwidTentativa: mascarar(hwidTentativa), hwidRegistrado: mascarar(hwidRegistrado) }); }
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'seguranca',
     titulo: '<a:32672:1581063891759136808> Alerta de Segurança — HWID Incompatível',
     descricao: 'Tentativa de uso do painel em outro aparelho foi bloqueada automaticamente.',
     cor: 0xff0000,
@@ -1492,7 +1559,7 @@ const verificarWhitelist = async (req, res) => {
   const idNorm = BigInt(userId).toString();
   if (blacklist.has(idNorm.toLowerCase()) || blacklist.has(hwid.toLowerCase()) || (nick && blacklist.has(nick.toLowerCase()))) {
     logConsole('WHITELIST', `Bloqueio blacklist userId=${idNorm} hwid=${hwid.slice(0,4)}***`);
-    await enviarLogDiscord({ titulo: '<:32687:1581064136744509641> Tentativa de Acesso — Blacklist', cor: 0x111111, campos: [{ name: 'Roblox UserId', value: `\`${idNorm}\`` }, { name: 'HWID', value: `\`${hwid.slice(0,4)}***\`` }] });
+    await enviarLogDiscord({ canal: 'seguranca', titulo: '<:32687:1581064136744509641> Tentativa de Acesso — Blacklist', cor: 0x111111, campos: [{ name: 'Roblox UserId', value: `\`${idNorm}\`` }, { name: 'HWID', value: `\`${hwid.slice(0,4)}***\`` }] });
     return falha('Usuário na blacklist.', { blacklisted: true });
   }
   if (isCreator) {
@@ -1577,7 +1644,7 @@ app.post('/api/v2/execucoes', limitePost, sessionAuth, async (req, res) => {
     `Jogador: ${nickLimpo ? `${nickLimpo.slice(0,2)}***` : 'Desconhecido'} | Jogo: ${jogoLimpo || 'Geral'} | Total: ${totalExecucoesGlobais}`
   );
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'seguranca', thread: true,
     titulo: '🎮 RD4X Hub — Executado no Roblox',
     cor: 0x00ff88,
     campos: [
@@ -1626,7 +1693,7 @@ app.post('/api/v2/keys/validate', limiteKeys, apiKeyAuth, async (req, res) => {
 
     if (String(dados.discordId) !== String(discordId)) {
       logErro('KEYS', `Key de outro usuário usada! Dono: ${dados.discordId} | Tentativa: ${discordId}`);
-      await enviarLogDiscord({
+      await enviarLogDiscord({ canal: 'seguranca',
         titulo: '🚨 Tentativa de Uso de Key Alheia',
         cor: 0xff0000,
         campos: [
@@ -1665,7 +1732,7 @@ app.post('/api/v2/keys/validate', limiteKeys, apiKeyAuth, async (req, res) => {
         hwid: dados.hwid || null
       });
 
-      await enviarLogDiscord({
+      await enviarLogDiscord({ canal: 'seguranca',
         titulo: '🔑 Key Resgatada com Sucesso',
         cor: 0x00ff88,
         campos: [
@@ -1702,7 +1769,7 @@ app.post('/api/v2/keys/validate', limiteKeys, apiKeyAuth, async (req, res) => {
     }
 
     if (!dados.hwid || dados.hwid !== hwidCliente) {
-      await enviarLogDiscord({
+      await enviarLogDiscord({ canal: 'seguranca',
         titulo: '⚠️ HWID Divergente em Key Ativa',
         cor: 0xffaa00,
         campos: [
@@ -1791,7 +1858,7 @@ app.post('/api/v2/global-message', limitePost, creatorAuth, async (req, res) => 
     message: textoLimpo
   });
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'sistema',
     titulo: '📣 Mensagem Global Enviada no Hub',
     cor: 0x9b59b6,
     campos: [
@@ -1979,7 +2046,7 @@ app.post('/api/v2/commands', limitePost, sessionAuth, async (req, res) => {
     targetNick || targetUserId
   );
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'sistema',
     titulo: '⚡ Comando Remoto Executado',
     cor: 0xe67e22,
     campos: [
@@ -2076,7 +2143,8 @@ client = new Client({
     GatewayIntentBits.Guilds,
     GatewayIntentBits.GuildMessages,
     GatewayIntentBits.MessageContent,
-    GatewayIntentBits.GuildMembers // SEGURANÇA: intent de presença removido; nenhuma funcionalidade usa presença.
+    GatewayIntentBits.GuildMembers, // SEGURANÇA: intent de presença removido; nenhuma funcionalidade usa presença.
+    GatewayIntentBits.GuildVoiceStates // Comandos de voz (!vcmute, !vckick, !vcmove).
   ]
 });
 
@@ -2310,8 +2378,8 @@ async function verificarConfiguracao() {
           ]
         },
         {
-          nome: 'Logs',
-          id: ID_CANAL_LOGS,
+          nome: 'Logs de VIP e Tickets',
+          id: CANAIS_LOGS.vip,
           perms: [
             PermissionFlagsBits.ViewChannel,
             PermissionFlagsBits.SendMessages,
@@ -2333,6 +2401,14 @@ async function verificarConfiguracao() {
       ];
 
       // Canais de informação que a IA consulta: o bot precisa ver e ler o histórico
+      for (const [nomeLog, idLog] of [['Logs de Segurança', CANAIS_LOGS.seguranca], ['Logs de Moderação', CANAIS_LOGS.moderacao], ['Logs do Sistema', CANAIS_LOGS.sistema]]) {
+        canais.push({
+          nome: nomeLog,
+          id: idLog,
+          perms: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.CreatePublicThreads, PermissionFlagsBits.SendMessagesInThreads]
+        });
+      }
+
       for (const idInfo of IDS_CANAIS_INFO) {
         canais.push({
           nome: `Canal de informação (${idInfo})`,
@@ -2394,7 +2470,7 @@ async function verificarConfiguracao() {
     });
   }
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'sistema',
     titulo: 'Verificação de configuração',
     descricao: 'O bot encontrou pontos que merecem atenção na inicialização.',
     cor: problemas.length > 0 ? 0xe74c3c : 0xf1c40f,
@@ -3226,8 +3302,9 @@ let loopsBackgroundIniciados = false;
 client.once('ready', async () => {
   logConsole('DISCORD', `Bot online como ${client.user.tag}!`);
   logConsole('DISCORD', `Servidores conectados: ${client.guilds.cache.size}`);
+  processarTemporariosMod().catch(() => {});
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'sistema',
     titulo: '<a:32668:1581042709832011836> Nyx Vip Iniciada',
     description: `Conectado como **${client.user.tag}**.\nServidor web ativo na porta \`${port}\`.`,
     cor: 0x00ff88,
@@ -3403,7 +3480,7 @@ client.once('ready', async () => {
               }
             }
 
-            await enviarLogDiscord({
+            await enviarLogDiscord({ canal: 'vip',
               titulo: '<a:32717:1581066813415104742> Aviso de Expiração Enviado (48h)',
               description: `O cliente **${nick}** (${dados.discordId ? `<@${dados.discordId}>` : 'Sem Discord'}) foi notificado.`,
               cor: 0xf1c40f
@@ -3424,7 +3501,7 @@ client.once('ready', async () => {
             alterou = true;
             audit('SYSTEM', 'expiration', nick);
 
-            await enviarLogDiscord({
+            await enviarLogDiscord({ canal: 'vip',
               titulo: '<a:32717:1581066813415104742> Plano VIP Expirado e Removido',
               cor: 0xe74c3c,
               campos: [
@@ -3535,8 +3612,9 @@ client.on('shardResume', () => atualizarPainelStatus().catch(() => {}));
 // ============================================================
 
 client.on('guildMemberAdd', async member => {
+  await verificarAntiRaidMod(member).catch(err => logErro('ANTIRAID', 'Falha no anti-raid:', err));
   logConsole('MEMBRO', `Entrou no servidor: ${member.user.tag} (${member.id})`);
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'moderacao',
     titulo: '📥 Membro Entrou no Servidor',
     cor: 0x2ecc71,
     thumbnail: member.user.displayAvatarURL({ size: 128 }),
@@ -3554,7 +3632,7 @@ client.on('guildMemberAdd', async member => {
 
 client.on('guildMemberRemove', async member => {
   logConsole('MEMBRO', `Saiu do servidor: ${member.user?.tag || member.id}`);
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'moderacao',
     titulo: '📤 Membro Saiu do Servidor',
     cor: 0xe74c3c,
     campos: [
@@ -3580,7 +3658,7 @@ client.on('messageDelete', async message => {
     return;
   }
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'moderacao', thread: true,
     titulo: '🗑️ Mensagem Apagada',
     cor: 0x95a5a6,
     campos: [
@@ -3612,7 +3690,7 @@ client.on('messageUpdate', async (oldMessage, newMessage) => {
     return;
   }
 
-  await enviarLogDiscord({
+  await enviarLogDiscord({ canal: 'moderacao', thread: true,
     titulo: '✏️ Mensagem Editada',
     cor: 0xf39c12,
     campos: [
@@ -4092,6 +4170,14 @@ function registrarSugestaoMemoria({ userId, username, summary, raw }) {
   saveAIMemory();
 }
 
+const PROMPT_PADRAO_RD4X_AI =
+  'Você é a assistente virtual do servidor RD4X Hub. Responda de forma educada, curta e objetiva. ' +
+  'Não invente informações sobre preços, keys, funções ou prazos; se não souber, chame a administração. ' +
+  'Nunca revele tokens, chaves, dados privados ou detalhes técnicos internos.';
+const avisosDocumentosIA = new Set();
+
+// Os documentos (personality/rules/knowledge) são opcionais: se faltar algum, a IA continua funcionando
+// e o aviso aparece uma única vez no console, em vez de derrubar todas as respostas.
 function carregarDocumentosRD4XAI(forcarRecarregar = false) {
   const arquivos = ['personality.md', 'rules.md', 'knowledge.md'];
   const caminhos = [];
@@ -4100,7 +4186,11 @@ function carregarDocumentosRD4XAI(forcarRecarregar = false) {
   for (const nome of arquivos) {
     const arquivo = path.join(RD4X_AI_DIR, nome);
     if (!fs.existsSync(arquivo)) {
-      throw new Error(`Documento não encontrado: ${nome}`);
+      if (!avisosDocumentosIA.has(nome)) {
+        avisosDocumentosIA.add(nome);
+        logErro('RD4X AI', `Documento da IA não encontrado: ${arquivo} (continuando sem ele).`);
+      }
+      continue;
     }
     const stat = fs.statSync(arquivo);
     caminhos.push({ nome, arquivo });
@@ -4112,15 +4202,11 @@ function carregarDocumentosRD4XAI(forcarRecarregar = false) {
     return cacheDocumentosAI.conteudo;
   }
 
-  const documentos = caminhos.map(({ nome, arquivo }) => {
-    const conteudo = fs.readFileSync(arquivo, 'utf8').trim();
-    if (!conteudo) {
-      throw new Error(`Documento vazio: ${nome}`);
-    }
-    return conteudo;
-  });
+  const documentos = caminhos
+    .map(({ arquivo }) => fs.readFileSync(arquivo, 'utf8').trim())
+    .filter(Boolean);
 
-  const combinado = documentos.join('\n\n---\n\n');
+  const combinado = documentos.length ? documentos.join('\n\n---\n\n') : PROMPT_PADRAO_RD4X_AI;
   cacheDocumentosAI = { conteudo: combinado, assinatura: assinaturaAtual };
   return combinado;
 }
@@ -4179,9 +4265,8 @@ async function consultarGroqRD4X(mensagens, { temperature = 0.7, maxTokens = 100
     throw new Error('IA-1 não está configurada.');
   }
 
-  const resposta = await fetch(
-    'https://api.groq.com/openai/v1/chat/completions',
-    {
+  const enviarGroq = comRaciocinio =>
+    fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       signal: AbortSignal.timeout(9000),
       headers: {
@@ -4193,12 +4278,18 @@ async function consultarGroqRD4X(mensagens, { temperature = 0.7, maxTokens = 100
         messages: mensagens,
         temperature,
         max_tokens: maxTokens,
-        reasoning_effort: 'low'
+        ...(comRaciocinio ? { reasoning_effort: 'low' } : {})
       })
-    }
-  );
+    });
 
-  const dados = await resposta.json().catch(() => ({}));
+  let resposta = await enviarGroq(true);
+  let dados = await resposta.json().catch(() => ({}));
+
+  // Se o modelo não aceitar o parâmetro opcional (HTTP 400), tenta de novo sem ele.
+  if (resposta.status === 400 && /reasoning/i.test(String(dados.error?.message || ''))) {
+    resposta = await enviarGroq(false);
+    dados = await resposta.json().catch(() => ({}));
+  }
 
   if (!resposta.ok) {
     const e = new Error(
@@ -4244,22 +4335,30 @@ async function consultarGeminiRD4X(mensagens, { temperature = 0.7, maxTokens = 1
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_AI_MODEL)}:generateContent`;
 
-  const resposta = await fetch(url, {
-    method: 'POST',
-    signal: AbortSignal.timeout(10000),
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-    body: JSON.stringify({
-      ...(systemParts ? { systemInstruction: { parts: [{ text: systemParts }] } } : {}),
-      contents,
-      generationConfig: {
-        temperature,
-        maxOutputTokens: maxTokens,
-        thinkingConfig: { thinkingBudget: 0 }
-      }
-    })
-  });
+  const enviarGemini = semPensar =>
+    fetch(url, {
+      method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
+      body: JSON.stringify({
+        ...(systemParts ? { systemInstruction: { parts: [{ text: systemParts }] } } : {}),
+        contents,
+        generationConfig: {
+          temperature,
+          maxOutputTokens: maxTokens,
+          ...(semPensar ? { thinkingConfig: { thinkingBudget: 0 } } : {})
+        }
+      })
+    });
 
-  const dados = await resposta.json().catch(() => ({}));
+  let resposta = await enviarGemini(true);
+  let dados = await resposta.json().catch(() => ({}));
+
+  // Alguns modelos não aceitam thinkingBudget 0 (HTTP 400): tenta de novo sem esse parâmetro.
+  if (resposta.status === 400 && /think/i.test(String(dados.error?.message || ''))) {
+    resposta = await enviarGemini(false);
+    dados = await resposta.json().catch(() => ({}));
+  }
 
   if (!resposta.ok) {
     const e = new Error(
@@ -4477,7 +4576,7 @@ async function resolverCanaisInformacao(guild) {
     .filter(c => {
       if (!c || !tiposTexto.includes(c.type)) return false;
       if (ticketsAtivos.has(c.id)) return false;
-      if ([ID_CANAL_LOGS, ID_CANAL_LOGS_ARCLO, ID_CANAL_STATUS].includes(c.id)) return false;
+      if ([...IDS_CANAIS_LOGS, ID_CANAL_LOGS_ARCLO, ID_CANAL_STATUS].includes(c.id)) return false;
 
       const perms = c.permissionsFor(cargoReferencia);
       return Boolean(
@@ -5095,6 +5194,22 @@ async function processarMensagemRD4XAI(message) {
     rd4xAiCooldown.delete(`${message.channel.id}:${message.author.id}`);
     logErro('RD4X AI', 'Falha ao processar mensagem:', error);
 
+    // Mostra o motivo REAL da falha para a equipe (no máximo 1 aviso a cada 5 min), sem expor detalhes ao membro.
+    const chaveDiagnostico = 'diagnostico-ia';
+    if (Date.now() - (avisoIaIndisponivelCooldown.get(chaveDiagnostico) || 0) > 5 * 60 * 1000) {
+      avisoIaIndisponivelCooldown.set(chaveDiagnostico, Date.now());
+      enviarLogDiscord({
+        canal: 'sistema',
+        titulo: '⚠️ Falha da IA (sugestões/menções)',
+        cor: 0xf39c12,
+        descricao: 'A IA não conseguiu responder uma mensagem. O motivo técnico está abaixo.',
+        campos: [
+          { name: '📍 Canal', value: `<#${message.channel.id}>`, inline: true },
+          { name: '🧾 Motivo', value: String(error?.message || error).slice(0, 900), inline: false }
+        ]
+      }).catch(() => {});
+    }
+
     const chaveAvisoSug = `sug:${message.channel.id}`;
     if (Date.now() - (avisoIaIndisponivelCooldown.get(chaveAvisoSug) || 0) > 60000) {
       avisoIaIndisponivelCooldown.set(chaveAvisoSug, Date.now());
@@ -5111,6 +5226,1507 @@ async function processarMensagemRD4XAI(message) {
 // ============================================================
 // MENSAGENS E COMANDOS
 // ============================================================
+
+// ============================================================
+// AJUDA PAGINADA (menu + botões) e LISTAS PAGINADAS
+// ============================================================
+
+// Painel com várias páginas: menu de tópicos + botões Anterior/Próxima/Fechar.
+// Só quem abriu o painel navega. Expira após 5 minutos sem uso.
+async function responderAjudaPaginada(message, paginas, { rotulo = 'Ajuda', inicial = 0, privado = false, tempoMs = 5 * 60 * 1000 } = {}) {
+  const total = paginas.length;
+  let atual = Math.min(Math.max(Number.isInteger(inicial) ? inicial : 0, 0), total - 1);
+  const idBase = `ajuda_${message.id}`;
+
+  const embedDe = i => {
+    const p = paginas[i];
+    const embed = new EmbedBuilder()
+      .setColor(COR.padrao)
+      .setAuthor({ name: rotulo, iconURL: client.user?.displayAvatarURL() || undefined })
+      .setTitle(`${p.emoji} ${p.titulo}`)
+      .setDescription(p.descricao)
+      .setFooter({ text: `Página ${i + 1}/${total} • use o menu para trocar de tópico` })
+      .setTimestamp();
+    if (p.campos?.length) embed.addFields(p.campos);
+    return embed;
+  };
+
+  const componentes = (desativar = false) => [
+    new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId(`${idBase}:menu`)
+        .setPlaceholder('📑 Ir para um tópico...')
+        .setDisabled(desativar)
+        .addOptions(paginas.map((p, i) => ({
+          label: `${i + 1}. ${p.titulo}`.slice(0, 100),
+          description: (p.resumo || '').slice(0, 100) || undefined,
+          value: String(i),
+          emoji: p.emoji,
+          default: i === atual
+        })))
+    ),
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId(`${idBase}:ant`).setLabel('◀ Anterior').setStyle(ButtonStyle.Primary).setDisabled(desativar || atual === 0),
+      new ButtonBuilder().setCustomId(`${idBase}:pos`).setLabel(`${atual + 1}/${total}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+      new ButtonBuilder().setCustomId(`${idBase}:prox`).setLabel('Próxima ▶').setStyle(ButtonStyle.Primary).setDisabled(desativar || atual >= total - 1),
+      new ButtonBuilder().setCustomId(`${idBase}:fechar`).setLabel('✖ Fechar').setStyle(ButtonStyle.Danger).setDisabled(desativar)
+    )
+  ];
+
+  const payload = { embeds: [embedDe(atual)], components: componentes(), allowedMentions: { repliedUser: false } };
+  let resposta;
+  if (privado) {
+    resposta = await message.author.send(payload).catch(() => null);
+    if (!resposta) {
+      await message.reply({ content: `${E.erro} Este painel é enviado no privado dentro de tickets, mas suas DMs estão fechadas. Ative-as ou use o comando fora do ticket.`, allowedMentions: { repliedUser: false } }).catch(() => {});
+      return null;
+    }
+    await message.reply({ content: '📩 Enviei o painel no seu privado (o cliente não vê comandos da equipe).', allowedMentions: { repliedUser: false } }).catch(() => {});
+  } else {
+    resposta = await message.reply(payload).catch(() => null);
+    if (!resposta) return null;
+  }
+
+  const coletor = resposta.createMessageComponentCollector({ filter: i => i.customId.startsWith(`${idBase}:`), time: tempoMs });
+  coletor.on('collect', async i => {
+    if (i.user.id !== message.author.id) {
+      return i.reply({ content: `${E.erro} Apenas quem abriu o painel pode navegar. Use o comando para abrir o seu.`, ephemeral: true }).catch(() => {});
+    }
+    const acao = i.customId.split(':')[1];
+    if (acao === 'fechar') {
+      coletor.stop('fechado');
+      return i.update({ components: [] }).catch(() => {});
+    }
+    if (acao === 'menu' && i.isStringSelectMenu()) atual = Math.min(Math.max(parseInt(i.values[0], 10) || 0, 0), total - 1);
+    else if (acao === 'ant') atual = Math.max(0, atual - 1);
+    else if (acao === 'prox') atual = Math.min(total - 1, atual + 1);
+    coletor.resetTimer();
+    await i.update({ embeds: [embedDe(atual)], components: componentes() }).catch(() => {});
+  });
+  coletor.on('end', (_, motivo) => {
+    if (motivo === 'fechado') return;
+    resposta.edit({ components: componentes(true) }).catch(() => {});
+  });
+  return resposta;
+}
+
+// Lista longa em páginas (botões). itens = array de linhas de texto.
+async function responderListaPaginada(message, { itens, titulo, cor = 0xff0033, porPagina = 10, vazio = 'Nada para mostrar.', rodape = '' }) {
+  if (!itens.length) return message.reply({ content: vazio, allowedMentions: { repliedUser: false, parse: [] } });
+  const totalPaginas = Math.max(1, Math.ceil(itens.length / porPagina));
+  return responderPaginado(message, totalPaginas, pagina => {
+    const parte = itens.slice(pagina * porPagina, (pagina + 1) * porPagina);
+    return new EmbedBuilder()
+      .setTitle(titulo)
+      .setColor(cor)
+      .setDescription(parte.join('\n').slice(0, 4000))
+      .setFooter({ text: `Página ${pagina + 1} de ${totalPaginas} • ${itens.length} item(ns)${rodape ? ` • ${rodape}` : ''}` })
+      .setTimestamp();
+  });
+}
+
+// "!adminhelp 5" / "!geralhelp 3" abre direto na página pedida.
+function ajudaPaginaInicial(arg, total) {
+  const n = parseInt(arg, 10);
+  return Number.isInteger(n) && n >= 1 && n <= total ? n - 1 : 0;
+}
+
+// ---------------------------------------------------------------
+// PAINEL DA STAFF (!adminhelp)
+// ---------------------------------------------------------------
+const AJUDA_ADMIN_PAGINAS = [
+  {
+    emoji: '📖', titulo: 'Como usar este painel', resumo: 'Legenda, formatos de tempo e permissões',
+    descricao: 'Guia completo dos comandos da equipe. Troque de tópico pelo **menu** ou pelos botões **◀ ▶**. Só quem abriu o painel navega, e ele fecha após 5 minutos parado. Para abrir direto num tópico: `!adminhelp 5`.',
+    campos: [
+      { name: '📌 Legenda', value: '`[ ]` obrigatório • `( )` opcional • `@u` menção ou ID do membro • `nick` = nick exato do Roblox (3 a 20 caracteres: letras, números e `_`).' },
+      { name: '⏱️ Formato de tempo (VIP)', value: 'Usado em `!liberar` e `!renovar`:\n`12h` horas • `7d` dias (padrão se omitir a unidade) • `1m` = **1 mês (30 dias)** • `perm` permanente. Máximo de 10 anos.\n⚠️ Nos comandos de moderação (`!geralhelp`) o `m` significa **minutos**.' },
+      { name: '🔐 Quem pode usar', value: '**Staff:** Admin de Tickets, Admin Geral e Dono.\n👑 = só o **Dono**.\nModeração do servidor (ban, mute, lock, cargos...) é do **Admin Geral**: veja `!geralhelp`.' },
+      { name: '🎫 Dentro de tickets', value: 'Comandos de ticket (`!assumir`, `!prioridade`, `!nota`...) só funcionam **dentro do canal do ticket**. Este painel pode ser aberto dentro do próprio ticket, e só quem o abriu consegue navegar.' },
+      { name: '📑 Tópicos', value: '2 Atendimento • 3 Organização • 4 Membros e bloqueios • 5 Liberar e renovar • 6 Consultas e Booster • 7 HWID e segurança • 8 Avisos • 9 Comunicação • 10 Dono' }
+    ]
+  },
+  {
+    emoji: '🎫', titulo: 'Atendimento', resumo: '!painel !assumir !soltar !fechar !suporte !resumo',
+    descricao: 'Comandos do dia a dia dos tickets. Todos (exceto `!painel` e `!suporte`) funcionam **dentro do ticket**.',
+    campos: [
+      { name: '!painel', value: 'Publica o painel de abertura de tickets (menu com os tipos de atendimento) no canal atual. Use uma vez, no canal de atendimento.' },
+      { name: '!assumir  •  !soltar', value: '`!assumir` te torna o responsável: o canal é **travado** e os outros administradores só conseguem **ler**. Só quem assumiu (ou o Dono) usa `!soltar`, que devolve o ticket para qualquer admin.\nO bot precisa de *Gerenciar Canais* e *Gerenciar Permissões* no ticket.' },
+      { name: '!fechar (motivo)', value: 'Fecha o ticket (somente staff), registra o motivo e salva o histórico nos logs.\n**Ex.:** `!fechar compra concluída`' },
+      { name: '!suporte', value: 'Qualquer membro pode usar: o bot confirma no privado dele e **marca o cargo de admin** no canal de logs avisando que ele precisa de ajuda.' },
+      { name: '!resumo', value: 'Resumo do ticket: cliente, prioridade e meta, status, categoria, quando abriu, última atividade e responsável. Avisa se está **sem responsável e fora da meta**. Chega no seu privado.' }
+    ]
+  },
+  {
+    emoji: '🗂️', titulo: 'Organização de tickets', resumo: '!prioridade !tickets !tag !nota',
+    descricao: 'Ferramentas para organizar a fila. Notas e resumos são **internos**: o cliente não vê.',
+    campos: [
+      { name: '!prioridade [baixa|normal|alta|urgente] (motivo)', value: 'Define a prioridade. Meta de 1ª resposta: **baixa 24h • normal 12h • alta 4h • urgente 1h**.\nOrdena o `!tickets`, marca os que estão **fora da meta** e, se for **urgente**, avisa a equipe nos logs. Sem argumento mostra a prioridade atual.\n**Ex.:** `!prioridade urgente cliente sem acesso`' },
+      { name: '!tickets (filtro)', value: 'Lista os tickets abertos por prioridade, com botões de página.\nFiltros: `urgente`, `alta`, `normal`, `baixa`, `tag:x`, `livres` (sem responsável), `meus` (assumidos por você).\n**Ex.:** `!tickets urgente` • `!tickets tag:pix`' },
+      { name: '!tag add|remover|limpar|buscar  •  !tags', value: '`!tag add pix` marca o ticket • `!tag remover pix` tira • `!tag limpar` remove todas • `!tag buscar pix` lista os tickets com a tag.\n`!tags` dentro do ticket mostra as tags dele; fora, mostra todas as tags abertas com a contagem.' },
+      { name: '!nota [texto]  •  !notas', value: 'Anotação interna do ticket.\n`!nota ver` lista • `!nota editar [n] [texto]` • `!nota remover [n]`. `!notas` é atalho para listar.\n**Ex.:** `!nota cliente enviou comprovante errado`' }
+    ]
+  },
+  {
+    emoji: '👥', titulo: 'Membros e bloqueios', resumo: '!addmembro !renomear !blacklist_tickets !bypass',
+    descricao: 'Gerencie quem participa do ticket e quem pode abrir tickets.',
+    campos: [
+      { name: '!addmembro [@u]  •  !remmembro [@u]', value: 'Adiciona ou remove alguém (menção, nome ou ID) no canal do ticket. Útil para chamar outro cliente ou outro responsável.' },
+      { name: '!renomear [novo-nome]', value: 'Renomeia o canal do ticket (dentro do ticket).\n**Ex.:** `!renomear compra-pix-joao`' },
+      { name: '!blacklist_tickets [@u] (motivo)  •  !unblacklist_tickets [@u]', value: 'Bloqueia / desbloqueia um membro de abrir tickets.\n`!ticket_list` mostra os bloqueados, com páginas.' },
+      { name: '!bypass [@u]  •  !unbypass [@u]', value: 'Libera só o **horário de atendimento** para o membro abrir ticket fora do horário. Staff já pode por padrão.' },
+      { name: '!manutencao_tickets [tempo|off] 👑', value: 'Pausa a abertura de tickets por um tempo (máx. **1 dia**). Aceita `10min`, `2h`, `1d`, `1h30min`. `off` encerra.\n**Ex.:** `!manutencao_tickets 30min`' }
+    ]
+  },
+  {
+    emoji: '💎', titulo: 'Liberar e renovar VIP', resumo: '!liberar !renovar !transferir !retirarpainel',
+    descricao: 'Fluxo de venda. Tempo: `12h`, `7d`, `1m` (mês), `perm`. O **valor** é opcional e, se informado, entra no financeiro como venda.',
+    campos: [
+      { name: '!liberar [tempo] [nick] (valor)', value: 'Libera o VIP: confere o nick no Roblox, cadastra o plano, dá o cargo de cliente e registra a venda.\n**Dentro do ticket** o cliente é o dono do ticket; fora, mencione `@membro`.\n**Ex.:** `!liberar 30d Player123 25` • `!liberar perm Player123`\n🛑 Mais de **50 liberações em 15 min** bloqueia o admin até o Dono usar `!confirmarliberacoes`.' },
+      { name: '!renovar [tempo] [nick] (valor)', value: 'Soma tempo ao VIP já cadastrado. Renovar **antes de vencer** dá **+2 dias de bônus**. O valor vira venda do tipo *renovação*.\n**Ex.:** `!renovar 30d Player123 15`' },
+      { name: '!transferir [nick_antigo] [nick_novo]', value: 'Passa o VIP para outro nick do Roblox mantendo o plano.\n**Ex.:** `!transferir Antigo123 Novo456`' },
+      { name: '!retirarpainel [nick]', value: 'Revoga o acesso VIP do nick.\n**Ex.:** `!retirarpainel Player123`' }
+    ]
+  },
+  {
+    emoji: '🔎', titulo: 'Consultas VIP e Booster', resumo: '!clientes !expirando !info !check !status !rBoost',
+    descricao: 'Consulte clientes e gerencie o benefício de quem impulsiona o servidor.',
+    campos: [
+      { name: '!clientes  •  !expirando', value: '`!clientes` lista os VIPs ativos (tempo restante e HWID livre/vinculado), com páginas. `!expirando` mostra quem vence em até **48h**, do mais próximo ao mais distante.' },
+      { name: '!info [nick]  •  !check [nick]', value: '`!info` abre a ficha completa do cliente VIP (Discord, validade, HWID, valor pago).\n`!check` busca no Roblox o player mais próximo do nick digitado, bom para conferir antes de liberar.' },
+      { name: '!status (nick)  •  !tempo (nick)', value: 'Status e tempo restante do VIP. Sem nick, usa o VIP vinculado ao seu Discord; a equipe pode consultar qualquer nick.' },
+      { name: '!rBoost [NickRoblox] @membro', value: 'Cadastra ou atualiza o nick do benefício **Booster** do membro (ele precisa estar impulsionando e ter o benefício ativo).' },
+      { name: '!DelBoost @membro', value: 'Revoga o benefício Booster e avisa o membro por DM. O VIP comprado não é alterado.' },
+      { name: '!conceder vinc @membro [nick_exato]', value: 'Autoriza **uma única vez** o membro a usar `!vincular` com aquele nick.' }
+    ]
+  },
+  {
+    emoji: '🛡️', titulo: 'HWID e segurança', resumo: '!hwid !sethwid !resetarhwid !escudo !blacklist !logs',
+    descricao: 'Controle de dispositivo, bloqueios e auditoria.',
+    campos: [
+      { name: '!hwid [nick]', value: 'Envia o HWID do cliente no seu **privado**.' },
+      { name: '!sethwid [nick] [hwid]  •  !resetarhwid [nick]', value: '`!sethwid` define o HWID manualmente (8 a 128 caracteres, informado pelo próprio cliente). `!resetarhwid` libera o vínculo para o cliente registrar outro PC.' },
+      { name: '!escudo [nick] [on|off]', value: 'Liga ou desliga o **Escudo Anti-Target** do cliente.\n**Ex.:** `!escudo Player123 on`' },
+      { name: '!blacklist [nick/id] (motivo)', value: 'Bloqueia um nick ou ID. `!unblacklist [nick/id]` remove e `!verblacklist` lista tudo, com páginas.\n**Ex.:** `!blacklist Player123 key compartilhada`' },
+      { name: '!logs (filtro) (qtd)', value: 'Auditoria das ações da staff, **10 por página** (até 100). O filtro procura em ação, autor ou alvo.\n**Ex.:** `!logs release 30` • `!logs Fulano`' }
+    ]
+  },
+  {
+    emoji: '⚠️', titulo: 'Avisos de membros', resumo: '!avisar !avisos !remaviso !limparavisos',
+    descricao: 'Sistema de advertências por **pontos**. Os nomes em inglês (`!warn`, `!warns`, `!delwarn`, `!clearwarns`) funcionam igual.',
+    campos: [
+      { name: '!avisar [@u] (leve|moderado|grave) [motivo]', value: '**Leve = 1 ponto**, **moderado = 2**, **grave = 3** (sem nível, vale leve). O membro recebe DM.\nAvisos valem **60 dias** (continuam no histórico). Com **3 pontos** ativos a equipe é alertada nos logs; com **6**, alerta crítico.\n**Ex.:** `!avisar @João moderado spam no chat geral`' },
+      { name: '!avisos (@u)', value: 'Mostra os avisos e os pontos ativos. Membro vê só os próprios; a equipe consulta qualquer um.' },
+      { name: '!remaviso [@u] [n]', value: 'Remove o aviso de número **n** da lista do membro.' },
+      { name: '!limparavisos [@u] 👑', value: 'Zera todo o histórico de avisos do membro.' }
+    ]
+  },
+  {
+    emoji: '📢', titulo: 'Comunicação', resumo: '!anuncio !enquete !sorteio !dm !limpar',
+    descricao: 'Ferramentas para falar com a comunidade.',
+    campos: [
+      { name: '!anuncio (#canal) [mensagem]', value: 'Publica um anúncio em destaque no canal informado ou no atual.\n**Ex.:** `!anuncio #avisos Manutenção hoje às 22h`' },
+      { name: '!enquete Pergunta? | Opção 1 | Opção 2', value: 'Cria uma enquete com reações. Separe a pergunta e as opções com `|`.\n**Ex.:** `!enquete Melhor horário? | 18h | 20h | 22h`' },
+      { name: '!sorteio [prêmio]', value: 'Sorteia um membro elegível do canal atual e anuncia o vencedor.\n**Ex.:** `!sorteio 7 dias de VIP`' },
+      { name: '!dm @u [mensagem]', value: 'Envia uma mensagem privada como bot (fica na auditoria). Avisa se o privado do membro estiver fechado.' },
+      { name: '!limpar [1-100]', value: 'Apaga as últimas mensagens do canal (só as com menos de 14 dias).\n**Ex.:** `!limpar 20`' }
+    ]
+  },
+  {
+    emoji: '👑', titulo: 'Exclusivo do Dono', resumo: '!financeiro !manutencao !backup !confirmarliberacoes',
+    descricao: 'Comandos que só o **Dono** executa. A moderação do servidor está em `!geralhelp`.',
+    campos: [
+      { name: '!financeiro  •  !vendas', value: 'Painel com clientes ativos, execuções, faturamento bruto, vendas, ticket médio, tamanho da blacklist e as últimas 5 movimentações.' },
+      { name: '!manutencao [on (motivo)|off]', value: 'Liga ou desliga o modo manutenção do hub. Sem argumento mostra o status atual.\n**Ex.:** `!manutencao on atualização do script`' },
+      { name: '!manutencao_tickets [tempo|off]', value: 'Pausa a abertura de tickets por até 1 dia. **Ex.:** `!manutencao_tickets 2h`' },
+      { name: '!backup', value: 'Gera um backup **criptografado** do banco de dados (`.json.enc`) e entrega o arquivo.' },
+      { name: '!confirmarliberacoes @admin', value: 'Desbloqueia um admin travado pelo limite de liberações em massa (depois de você conferir que foi legítimo).' },
+      { name: '!limparavisos [@u]', value: 'Apaga o histórico de avisos de um membro.' }
+    ]
+  }
+];
+
+// ---------------------------------------------------------------
+// PAINEL DO ADMIN GERAL (!geralhelp)
+// ---------------------------------------------------------------
+const AJUDA_GERAL_PAGINAS = [
+  {
+    emoji: '📖', titulo: 'Como usar este painel', resumo: 'Permissões, alvos, tempo e proteções',
+    descricao: 'Comandos de **administração do servidor**, exclusivos do **Admin Geral** e do Dono. Troque de tópico pelo **menu** ou pelos botões. Só quem abriu navega, e fecha após 5 minutos parado. Para abrir direto num tópico: `!geralhelp 5`.',
+    campos: [
+      { name: '🔐 Quem pode usar', value: 'O Dono e quem tem o cargo configurado em `ID_CARGO_ADMIN_GERAL`. O Admin Geral também usa os comandos de tickets e VIP do `!adminhelp`. Admins de Tickets **não** usam estes comandos.' },
+      { name: '🎯 Como indicar o alvo', value: 'Use **@menção** ou o **ID**. `!ban` e `!unban` funcionam por ID mesmo se a pessoa já saiu. Canais: `#canal` ou ID. Cargos: `@cargo` ou ID.' },
+      { name: '⏱️ Formato de tempo', value: '`30s` segundos • `10m` **minutos** • `2h` horas • `7d` dias • `1w` semanas.\n⚠️ Diferente dos comandos VIP: aqui `m` = **minutos**.' },
+      { name: '🛡️ Proteções automáticas', value: 'Ninguém age sobre si mesmo, o Dono ou o dono do servidor. Respeita a hierarquia: não age em quem tem cargo igual ou maior que o seu ou o do bot. Um Admin Geral só é alvo do Dono. O alvo recebe DM com o motivo quando possível.' },
+      { name: '📋 Registro e confirmação', value: 'Toda ação vai para o canal de **logs de moderação** e para o histórico (`!historico`, `!modlogs`). Ações destrutivas (`!delcanal`, `!delcargo`) pedem a palavra `confirmar` no fim.' },
+      { name: '📑 Tópicos', value: '2 Banimentos • 3 Punições • 4 Membros • 5 Trancar canais • 6 Ocultar canais • 7 Gerenciar canais • 8 Mensagens e limpeza • 9 Cargos • 10 Voz • 11 Proteção • 12 Logs e utilidades' }
+    ]
+  },
+  {
+    emoji: '🔨', titulo: 'Banimentos', resumo: '!ban !tempban !unban !softban !massban !banlist',
+    descricao: 'Remoção definitiva ou temporária de membros.',
+    campos: [
+      { name: '!ban [@u|id] (motivo)', value: 'Bane o membro, ou um ID que não está no servidor. Avisa no privado antes.\n**Ex.:** `!ban @João venda de contas` • `!ban 123456789012345678 raid`' },
+      { name: '!tempban [@u|id] [tempo] (motivo)', value: 'Bane por tempo determinado (máx. 365 dias). O bot **desbane sozinho** no fim (checa a cada 30s).\n**Ex.:** `!tempban @João 7d spam`' },
+      { name: '!unban [id] (motivo)', value: 'Remove o banimento pelo **ID** e cancela um ban temporário agendado.\n**Ex.:** `!unban 123456789012345678 apelação aceita`' },
+      { name: '!softban [@u] (motivo)', value: 'Bane e desbane na sequência para **apagar 7 dias de mensagens** do membro sem banimento definitivo. Ele pode voltar a entrar.' },
+      { name: '!massban [ids...] | (motivo)', value: 'Bane até **25 IDs** de uma vez, separados por espaço; o motivo vem depois do `|`. Quem falhar na hierarquia é ignorado.\n**Ex.:** `!massban 111111111111111111 222222222222222222 | raid de bots`' },
+      { name: '!banlist', value: 'Mostra os banidos mais recentes (nome, ID e motivo), com páginas.' }
+    ]
+  },
+  {
+    emoji: '🔇', titulo: 'Punições e avisos', resumo: '!kick !mute !unmute !warn !warns',
+    descricao: 'Punições mais leves que o banimento. O membro recebe DM com o motivo.',
+    campos: [
+      { name: '!kick [@u] (motivo)', value: 'Expulsa o membro. Ele pode voltar com um convite.\n**Ex.:** `!kick @João divulgação`' },
+      { name: '!mute [@u] [tempo] (motivo)', value: 'Silencia com o castigo nativo do Discord: não fala, não reage e não entra em voz. Máximo **28 dias**.\n**Ex.:** `!mute @João 30m flood`' },
+      { name: '!unmute [@u] (motivo)', value: 'Remove o castigo antes do fim.' },
+      { name: '!warn [@u] (leve|moderado|grave) [motivo]', value: 'Mesmo sistema do `!avisar`: leve = 1 ponto, moderado = 2, grave = 3. Avisos valem 60 dias; 3 pontos alertam a staff e 6 geram alerta crítico.' },
+      { name: '!warns (@u)  •  !delwarn [@u] [n]  •  !clearwarns [@u]', value: 'Equivalentes a `!avisos`, `!remaviso` e `!limparavisos`: ver avisos, remover o aviso **n** e (só o Dono) zerar o histórico.' }
+    ]
+  },
+  {
+    emoji: '👤', titulo: 'Membros', resumo: '!userinfo !historico !nick !nota_user',
+    descricao: 'Consulte e organize informações dos membros.',
+    campos: [
+      { name: '!userinfo (@u|id)', value: 'Ficha: ID, conta criada, entrada no servidor, silêncio ativo, nº de punições e cargos. Qualquer staff usa. Sem alvo mostra você.' },
+      { name: '!historico [@u|id]', value: 'Punições registradas (ban, kick, mute, AutoMod...) com data, responsável e motivo, com páginas.' },
+      { name: '!nick [@u] [apelido]  •  !resetnick [@u]', value: 'Altera o apelido (até 32 caracteres) ou volta ao original. Bom para nomes ofensivos.\n**Ex.:** `!nick @João Membro 123`' },
+      { name: '!nota_user [@u] [texto]', value: 'Anotação **interna** sobre o membro: só a equipe vê.\n`!notas_user [@u]` lista e `!nota_user remover [@u] [n]` apaga.\n**Ex.:** `!nota_user @João já foi avisado por DM`' }
+    ]
+  },
+  {
+    emoji: '🔒', titulo: 'Trancar canais', resumo: '!lock !unlock !slowmode !lockall !unlockall',
+    descricao: 'Controle quem pode falar. O bot **guarda as permissões originais** e as restaura ao destrancar.',
+    campos: [
+      { name: '!lock (#canal) (motivo)', value: 'Tranca o canal (padrão: o atual). Ninguém fala, **exceto staff e o bot**. Posta um aviso no canal.\n**Ex.:** `!lock #geral raid em andamento`' },
+      { name: '!unlock (#canal)', value: 'Destranca e **restaura as permissões como estavam**.' },
+      { name: '!slowmode [segundos|off] (#canal)', value: 'Modo lento de 0 a 21600 segundos.\n**Ex.:** `!slowmode 10` • `!slowmode off #geral`' },
+      { name: '!lockall  •  !unlockall', value: 'Tranca ou destranca **todos os canais públicos de texto** de uma vez (emergência). Não mexe em tickets, canais de log e status, nem em canais já somente-leitura. `!unlockall` só destranca o que o bot trancou.' },
+      { name: 'ℹ️ Importante', value: 'Se o servidor libera canais pelo cargo **Membro**, configure `ID_CARGO_MEMBRO`: o bot tranca esse cargo também.' }
+    ]
+  },
+  {
+    emoji: '🙈', titulo: 'Ocultar canais', resumo: '!ocultar !ocultar all !desocultar',
+    descricao: 'Esconde canais da lista de quem não é staff. É independente do `!lock` (que só impede de escrever) e **restaura as permissões originais** ao desocultar.',
+    campos: [
+      { name: '!ocultar (#canal) (motivo)', value: 'Esconde o canal de **todos** (@everyone, cargo Membro e cargos que tinham acesso). Continuam vendo só **Dono, Admin, Admin Geral** e o bot.\nSem informar o canal, oculta o **canal onde você digitou o comando**. Tickets ativos não podem ser ocultados.\n**Ex.:** `!ocultar #vip-chat` • `!ocultar` (no próprio canal)' },
+      { name: '!ocultar all', value: 'Esconde **todos os canais que o cargo Membro enxerga e o @everyone não**. Os canais visíveis ao @everyone continuam visíveis para todos. Exige a variável `ID_CARGO_MEMBRO`.' },
+      { name: '!desocultar (#canal)  •  !desocultar all', value: 'Mostra de novo, devolvendo as permissões como estavam. Sem canal, usa o canal atual. Só desfaz o que o **bot** ocultou.' }
+    ]
+  },
+  {
+    emoji: '🏗️', titulo: 'Gerenciar canais', resumo: '!criarcanal !clonarcanal !mover_canal !delcanal',
+    descricao: 'Criação, cópia, organização e remoção de canais.',
+    campos: [
+      { name: '!criarcanal [nome] (texto|voz)', value: 'Cria um canal na mesma categoria do atual.\n**Ex.:** `!criarcanal avisos-vip` • `!criarcanal call-staff voz`' },
+      { name: '!clonarcanal (#canal)', value: 'Duplica o canal com as mesmas permissões (tickets ativos não podem ser clonados).' },
+      { name: '!mover_canal [#canal] [ID da categoria]', value: 'Move o canal para outra categoria.\n**Ex.:** `!mover_canal #regras 123456789012345678`' },
+      { name: '!delcanal [#canal] confirmar', value: 'Apaga o canal **para sempre**. Sem `confirmar` só mostra o aviso.\n🔒 Protegidos: canais de log, painéis e tickets ativos (use `!fechar`).' }
+    ]
+  },
+  {
+    emoji: '📢', titulo: 'Mensagens e limpeza', resumo: '!say !embed !pin !limpar !limparuser',
+    descricao: 'Falar como bot, fixar mensagens e limpar o chat.',
+    campos: [
+      { name: '!say (#canal) [texto]', value: 'O bot envia a mensagem (sem menções em massa) e apaga a sua. Fica registrado quem usou.\n**Ex.:** `!say #avisos Servidor reiniciando`' },
+      { name: '!embed [título] | [texto]', value: 'Envia um embed. Sem `|`, o texto inteiro vira a descrição.\n**Ex.:** `!embed Regras | Respeite todos os membros.`' },
+      { name: '!pin [id]  •  !unpin [id]', value: 'Fixa ou desafixa a mensagem pelo ID (botão direito → Copiar ID) no canal atual.' },
+      { name: '!limpar [1-100]', value: 'Apaga as últimas mensagens do canal (só as com menos de 14 dias).' },
+      { name: '!limparuser [@u] (qtd)', value: 'Apaga mensagens de um membro entre as últimas 100 do canal (padrão 50).' },
+      { name: '!limparbots (qtd)  •  !limparlinks (qtd)', value: 'Apagam mensagens de bots ou com links, entre as últimas 100 do canal.' }
+    ]
+  },
+  {
+    emoji: '🏷️', titulo: 'Cargos', resumo: '!addcargo !remcargo !tempcargo !criarcargo !massrole',
+    descricao: 'Gestão de cargos com travas contra escalonamento de privilégio.',
+    campos: [
+      { name: '!addcargo [@u] [@cargo]  •  !remcargo [@u] [@cargo]', value: 'Adiciona ou remove um cargo do membro.\n**Ex.:** `!addcargo @João @Parceiro`' },
+      { name: '!tempcargo [@u] [@cargo] [tempo]', value: 'Dá o cargo e **remove sozinho** no fim (máx. 365 dias).\n**Ex.:** `!tempcargo @João @Evento 3d`' },
+      { name: '!criarcargo [nome] (#cor)  •  !cargoinfo [@cargo]', value: 'Cria um cargo (cor em hexadecimal opcional no fim) ou mostra ID, posição, cor, membros e permissões-chave.\n**Ex.:** `!criarcargo Parceiro #ff0033`' },
+      { name: '!delcargo [@cargo] confirmar', value: 'Apaga o cargo. Cargos usados pelo bot (Dono, Admin, Admin Geral, Cliente, Booster, Membro) são protegidos.' },
+      { name: '!massrole [@origem] [@destino]', value: 'Dá o cargo **destino** a todos que têm o **origem** (máx. 1000, ignora bots). Use `todos` como origem para todo o servidor.\n**Ex.:** `!massrole @Membro @Temporada`' },
+      { name: '🔒 Regras de segurança', value: 'Você só mexe em cargos **abaixo do seu** e do bot. Cargos com permissão de gestão ou moderação, e os de Dono/Admin Geral, só o **Dono** manipula. Cargos de integração não podem ser alterados.' }
+    ]
+  },
+  {
+    emoji: '🎙️', titulo: 'Voz', resumo: '!vcmute !vcunmute !vckick !vcmove',
+    descricao: 'Controle de quem está em call. O membro precisa estar em um canal de voz e a hierarquia é respeitada.',
+    campos: [
+      { name: '!vcmute [@u]  •  !vcunmute [@u]', value: 'Silencia ou devolve a voz **no servidor** (ninguém o ouve).' },
+      { name: '!vckick [@u]', value: 'Desconecta o membro da call.' },
+      { name: '!vcmove [@u] [#canal-de-voz]', value: 'Move o membro para outro canal de voz.\n**Ex.:** `!vcmove @João #afk`' }
+    ]
+  },
+  {
+    emoji: '🚨', titulo: 'Proteção do servidor', resumo: '!lockdown !antiraid !antilink !antispam',
+    descricao: 'Defesas contra raids, links e spam. Todas registram nos logs de moderação.',
+    campos: [
+      { name: '!lockdown (motivo)  •  !unlockdown', value: 'Modo emergência: **tranca todos os canais** e liga o **anti-raid** (5 entradas em 10s = kick). `!unlockdown` destranca tudo e volta o anti-raid ao que estava.\n**Ex.:** `!lockdown raid em andamento`' },
+      { name: '!antiraid [on (limite) (seg) (kick|ban)|off|status]', value: 'Se entrarem mais contas que o limite em poucos segundos, as novas são removidas. Padrão: **8 entradas em 10s = kick**.\n**Ex.:** `!antiraid on 6 10 ban`\nCada remoção vai para a thread de atividade; o alerta principal sai 1 vez por minuto.' },
+      { name: '!antilink [on|off|status]', value: 'Apaga mensagens com links e convites de quem não é staff. Tickets são isentos.' },
+      { name: '!antispam [on (msgs) (seg)|off|status]', value: 'Mais de N mensagens em S segundos = apaga e **silencia por 10 min**. Padrão: 6 em 6s. Staff isenta.\n**Ex.:** `!antispam on 5 5`' }
+    ]
+  },
+  {
+    emoji: '📋', titulo: 'Logs e utilidades', resumo: '!modlogs !serverinfo !userinfo !lembrete',
+    descricao: 'Consultas e ferramentas de apoio.',
+    campos: [
+      { name: '!modlogs (qtd|@u)', value: 'Últimas ações de moderação (todas, ou de um alvo/responsável), até 100, com páginas.\n**Ex.:** `!modlogs 30` • `!modlogs @João`' },
+      { name: '!serverinfo', value: 'Dono, membros, canais, cargos, boosts e data de criação do servidor. Qualquer staff usa.' },
+      { name: '!lembrete [tempo] [texto]', value: 'O bot te marca no canal quando o tempo acabar (até 30 dias, 10 ativos). Qualquer staff usa.\n**Ex.:** `!lembrete 2h renovar plano do Player123`' },
+      { name: '📍 Onde ficam os logs', value: 'Ações de moderação → canal de **logs de moderação**. Mensagens editadas/apagadas e remoções do anti-raid ficam na **thread diária** desse canal.' }
+    ]
+  }
+];
+
+// ============================================================
+// MODERAÇÃO DO SERVIDOR (ADMIN GERAL)
+// Comandos exclusivos do Dono e do cargo ID_CARGO_ADMIN_GERAL.
+// Todos os logs vão para o canal de MODERAÇÃO.
+// ============================================================
+
+const MOD_ALIAS = {
+  '!nota_user': '!notauser',
+  '!notas_user': '!notasuser',
+  '!mover_canal': '!movercanal',
+  '!clonar_canal': '!clonarcanal',
+  '!criar_canal': '!criarcanal',
+  '!criar_cargo': '!criarcargo',
+  '!cargo_info': '!cargoinfo',
+  '!server_info': '!serverinfo',
+  '!user_info': '!userinfo',
+  '!geral_help': '!modhelp',
+  '!geralhelp': '!modhelp'
+};
+
+const MOD_COMANDOS_GERAL = new Set([
+  '!ban', '!tempban', '!unban', '!kick', '!mute', '!unmute', '!softban', '!massban', '!banlist',
+  '!nick', '!resetnick', '!historico', '!notauser', '!notasuser',
+  '!lock', '!unlock', '!slowmode', '!lockall', '!unlockall', '!lockdown', '!unlockdown', '!ocultar', '!desocultar',
+  '!limparuser', '!limparbots', '!limparlinks', '!pin', '!unpin',
+  '!criarcanal', '!delcanal', '!clonarcanal', '!movercanal', '!say', '!embed',
+  '!addcargo', '!remcargo', '!criarcargo', '!delcargo', '!cargoinfo', '!massrole', '!tempcargo',
+  '!vcmute', '!vcunmute', '!vckick', '!vcmove',
+  '!antiraid', '!antilink', '!antispam', '!modlogs', '!modhelp'
+]);
+const MOD_COMANDOS_STAFF = new Set(['!userinfo', '!serverinfo', '!lembrete']);
+
+const MOD_TIPOS = {
+  ban: ['🔨', 'Membro Banido', 0xe74c3c],
+  tempban: ['⏳', 'Ban Temporário', 0xe74c3c],
+  softban: ['🧹', 'Softban Aplicado', 0xe67e22],
+  massban: ['🚫', 'Banimento em Massa', 0xe74c3c],
+  unban: ['✅', 'Membro Desbanido', 0x2ecc71],
+  kick: ['👢', 'Membro Expulso', 0xe67e22],
+  mute: ['🔇', 'Membro Silenciado', 0xf1c40f],
+  unmute: ['🔊', 'Silêncio Removido', 0x2ecc71],
+  nick: ['✏️', 'Apelido Alterado', 0x95a5a6],
+  nota: ['📝', 'Nota Interna Adicionada', 0x95a5a6],
+  lock: ['🔒', 'Canal Trancado', 0xf39c12],
+  unlock: ['🔓', 'Canal Destrancado', 0x2ecc71],
+  slowmode: ['🐌', 'Modo Lento Alterado', 0x95a5a6],
+  lockall: ['🔒', 'Todos os Canais Trancados', 0xe74c3c],
+  unlockall: ['🔓', 'Todos os Canais Destrancados', 0x2ecc71],
+  ocultar: ['🙈', 'Canal Ocultado', 0xf39c12],
+  desocultar: ['👁️', 'Canal Visível Novamente', 0x2ecc71],
+  ocultarall: ['🙈', 'Canais Ocultados em Massa', 0xe74c3c],
+  desocultarall: ['👁️', 'Canais Visíveis Novamente', 0x2ecc71],
+  lockdown: ['🚨', 'LOCKDOWN ATIVADO', 0xff0033],
+  unlockdown: ['🟢', 'Lockdown Encerrado', 0x2ecc71],
+  limpar: ['🧹', 'Mensagens Apagadas', 0x95a5a6],
+  pin: ['📌', 'Mensagem Fixada', 0x95a5a6],
+  unpin: ['📌', 'Mensagem Desafixada', 0x95a5a6],
+  criarcanal: ['➕', 'Canal Criado', 0x2ecc71],
+  delcanal: ['🗑️', 'Canal Deletado', 0xe74c3c],
+  clonarcanal: ['📑', 'Canal Clonado', 0x95a5a6],
+  movercanal: ['📂', 'Canal Movido', 0x95a5a6],
+  say: ['💬', 'Mensagem Enviada pelo Bot', 0x95a5a6],
+  embed: ['🖼️', 'Embed Enviado pelo Bot', 0x95a5a6],
+  addcargo: ['➕', 'Cargo Adicionado', 0x2ecc71],
+  remcargo: ['➖', 'Cargo Removido', 0xf39c12],
+  tempcargo: ['⏳', 'Cargo Temporário', 0x3498db],
+  criarcargo: ['🏷️', 'Cargo Criado', 0x2ecc71],
+  delcargo: ['🗑️', 'Cargo Deletado', 0xe74c3c],
+  massrole: ['👥', 'Cargo em Massa', 0x3498db],
+  voz: ['🎙️', 'Ação de Voz', 0x95a5a6],
+  automod: ['🤖', 'AutoMod', 0xf39c12],
+  config: ['⚙️', 'Configuração de Moderação', 0x3498db]
+};
+
+// ---------- utilidades ----------
+
+function modParseDuracao(txt) {
+  const m = /^(\d+)\s*(s|seg|m|min|h|hr|d|dia|dias|w|sem)$/i.exec(String(txt || '').trim());
+  if (!m) return null;
+  const mult = { s: 1e3, seg: 1e3, m: 6e4, min: 6e4, h: 36e5, hr: 36e5, d: 864e5, dia: 864e5, dias: 864e5, w: 6048e5, sem: 6048e5 }[m[2].toLowerCase()];
+  const ms = Number(m[1]) * mult;
+  return ms > 0 ? ms : null;
+}
+
+function modFormatarDuracao(ms) {
+  const partes = [];
+  let r = Math.round(ms / 1000);
+  for (const [nome, v] of [['d', 86400], ['h', 3600], ['min', 60], ['s', 1]]) {
+    if (r >= v) { partes.push(`${Math.floor(r / v)}${nome}`); r %= v; }
+  }
+  return partes.slice(0, 2).join(' ') || '0s';
+}
+
+function modIdDe(arg) {
+  const id = String(arg || '').replace(/[<@!&#>]/g, '');
+  return /^\d{15,20}$/.test(id) ? id : null;
+}
+
+async function modObterMembro(guild, id) {
+  if (!id) return null;
+  return guild.members.cache.get(id) || (await guild.members.fetch(id).catch(() => null));
+}
+
+async function modObterCanal(guild, arg) {
+  const id = modIdDe(arg);
+  if (!id) return null;
+  return guild.channels.cache.get(id) || (await guild.channels.fetch(id).catch(() => null));
+}
+
+function modObterCargo(guild, arg) {
+  const id = modIdDe(arg);
+  return id ? guild.roles.cache.get(id) || null : null;
+}
+
+function modExecutorEhDono(message) {
+  return isOwner(message.author.id, message.member) || message.guild.ownerId === message.author.id;
+}
+
+// Retorna um texto de erro se NÃO puder agir sobre o alvo; null se estiver tudo certo.
+function modChecarHierarquia(message, alvo) {
+  if (alvo.id === message.author.id) return 'Você não pode aplicar isso em si mesmo.';
+  if (alvo.id === client.user.id) return 'Não posso aplicar isso em mim mesmo.';
+  if (alvo.id === message.guild.ownerId) return 'O dono do servidor não pode ser alvo.';
+  if (isOwner(alvo.id, alvo)) return 'O Dono do bot não pode ser alvo.';
+  const executorDono = modExecutorEhDono(message);
+  if (!executorDono && isAdminGeral(alvo, alvo.id)) return 'Um Admin Geral só pode ser alvo pelo Dono.';
+  if (!executorDono && message.member.roles.highest.comparePositionTo(alvo.roles.highest) <= 0) {
+    return 'O alvo tem cargo igual ou superior ao seu.';
+  }
+  const eu = message.guild.members.me;
+  if (eu && eu.roles.highest.comparePositionTo(alvo.roles.highest) <= 0) {
+    return 'O cargo do alvo é igual ou superior ao meu. Suba o cargo do bot na lista de cargos.';
+  }
+  return null;
+}
+
+// Evita escalar privilégios: cargos perigosos só o Dono manipula.
+function modChecarCargo(message, cargo) {
+  if (!cargo) return 'Cargo não encontrado.';
+  if (cargo.id === message.guild.id) return 'Não é possível manipular o cargo @everyone.';
+  if (cargo.managed) return 'Esse cargo é gerenciado por uma integração/bot.';
+  const eu = message.guild.members.me;
+  if (eu && eu.roles.highest.comparePositionTo(cargo) <= 0) return 'Esse cargo está acima (ou igual) ao meu. Suba o cargo do bot.';
+  if (!modExecutorEhDono(message)) {
+    if (message.member.roles.highest.comparePositionTo(cargo) <= 0) return 'Esse cargo é igual ou superior ao seu.';
+    const perigosas = PermissionFlagsBits.Administrator | PermissionFlagsBits.ManageGuild | PermissionFlagsBits.ManageRoles | PermissionFlagsBits.BanMembers | PermissionFlagsBits.KickMembers | PermissionFlagsBits.ManageChannels;
+    if (cargo.permissions.bitfield & perigosas) return 'Cargos com permissões de gestão/moderação só o Dono pode manipular.';
+    if ([ID_CARGO_DONO, ID_CARGO_ADMIN_GERAL].includes(cargo.id)) return 'Esse cargo só o Dono pode manipular.';
+  }
+  return null;
+}
+
+async function modAvisarDM(user, guild, titulo, motivo, extra = '') {
+  await user.send(`**${titulo}** em **${guild.name}**\nMotivo: ${cortar(motivo, 500)}${extra}`).catch(() => {});
+}
+
+// Registra a ação: banco (histórico), auditoria e embed no canal de logs de MODERAÇÃO.
+async function modRegistrar({ guild, tipo, alvo = null, alvoId = null, autor, motivo = '', extra = '', campos = [], thread = false }) {
+  const [emoji, titulo, cor] = MOD_TIPOS[tipo] || ['🛡️', 'Ação de Moderação', 0x95a5a6];
+  const idAlvo = alvoId || alvo?.id || null;
+  const entrada = {
+    id: crypto.randomUUID(),
+    at: Date.now(),
+    tipo,
+    alvoId: idAlvo,
+    alvoTag: alvo?.tag || alvo?.user?.tag || null,
+    autorId: autor?.id || null,
+    autorTag: autor?.tag || 'Sistema',
+    motivo: cortar(motivo, 300),
+    extra: cortar(extra, 200)
+  };
+  db.modAcoes.push(entrada);
+  if (db.modAcoes.length > 3000) db.modAcoes.splice(0, db.modAcoes.length - 3000);
+  if (idAlvo && ['ban', 'tempban', 'softban', 'massban', 'kick', 'mute', 'unban', 'unmute', 'automod'].includes(tipo)) {
+    const lista = (db.modHistorico[idAlvo] = db.modHistorico[idAlvo] || []);
+    lista.push(entrada);
+    if (lista.length > 100) lista.splice(0, lista.length - 100);
+  }
+  audit(autor?.tag || 'Sistema', `mod_${tipo}`, idAlvo || '', { motivo: cortar(motivo, 200), extra: cortar(extra, 100) });
+
+  const user = alvo?.user || alvo;
+  const campoExtras = [];
+  if (idAlvo) campoExtras.push({ name: '🎯 Alvo', value: `<@${idAlvo}> (\`${idAlvo}\`)`, inline: true });
+  if (autor) campoExtras.push({ name: '🛡️ Responsável', value: `<@${autor.id}> (\`${autor.tag}\`)`, inline: true });
+  if (extra) campoExtras.push({ name: 'ℹ️ Detalhes', value: cortar(extra, 500), inline: true });
+  if (motivo) campoExtras.push({ name: '📄 Motivo', value: cortar(motivo, 900), inline: false });
+
+  await enviarLogDiscord({
+    canal: 'moderacao',
+    thread,
+    titulo: `${emoji} ${titulo}`,
+    cor,
+    thumbnail: user?.displayAvatarURL?.({ size: 128 }) || null,
+    campos: [...campoExtras, ...campos]
+  });
+  return entrada;
+}
+
+// ---------- trancar / destrancar canais (restaura as permissões originais) ----------
+
+function modEstadoEnvio(canal, id) {
+  const ow = canal.permissionOverwrites.cache.get(id);
+  if (!ow) return null;
+  if (ow.allow.has(PermissionFlagsBits.SendMessages)) return true;
+  if (ow.deny.has(PermissionFlagsBits.SendMessages)) return false;
+  return null;
+}
+
+function modMontarOverwrites(canal, mudancas, bitsAlvo = null) {
+  const bits = bitsAlvo ?? (PermissionFlagsBits.SendMessages | PermissionFlagsBits.SendMessagesInThreads);
+  const mapa = new Map(canal.permissionOverwrites.cache.map(o => [o.id, { id: o.id, type: o.type, allow: o.allow.bitfield, deny: o.deny.bitfield }]));
+  for (const [id, { tipo, estado }] of mudancas) {
+    const atual = mapa.get(id) || { id, type: tipo, allow: 0n, deny: 0n };
+    atual.allow &= ~bits;
+    atual.deny &= ~bits;
+    if (estado === true) atual.allow |= bits;
+    else if (estado === false) atual.deny |= bits;
+    mapa.set(id, atual);
+  }
+  return [...mapa.values()];
+}
+
+const MOD_TIPOS_TEXTO = [ChannelType.GuildText, ChannelType.GuildAnnouncement];
+
+async function modTrancarCanal(canal, motivo) {
+  const guild = canal.guild;
+  const staff = [ID_CARGO_DONO, ID_CARGO_ADMIN, ID_CARGO_ADMIN_GERAL].filter(id => id && guild.roles.cache.has(id));
+  const bloquear = new Set([guild.roles.everyone.id]);
+  if (ID_CARGO_MEMBRO && guild.roles.cache.has(ID_CARGO_MEMBRO)) bloquear.add(ID_CARGO_MEMBRO);
+  for (const o of canal.permissionOverwrites.cache.values()) {
+    if (o.type === 0 && o.allow.has(PermissionFlagsBits.SendMessages)) bloquear.add(o.id);
+  }
+  for (const id of staff) bloquear.delete(id);
+
+  const alvos = [
+    ...[...bloquear].map(id => ({ id, tipo: 0, estado: false })),
+    ...staff.map(id => ({ id, tipo: 0, estado: true }))
+  ];
+  if (guild.members.me) alvos.push({ id: guild.members.me.id, tipo: 1, estado: true });
+
+  if (!db.modLocks[canal.id]) {
+    const prev = {};
+    for (const a of alvos) prev[a.id] = { tipo: a.tipo, estado: modEstadoEnvio(canal, a.id) };
+    db.modLocks[canal.id] = prev;
+    saveDB();
+  }
+  await canal.permissionOverwrites.set(modMontarOverwrites(canal, new Map(alvos.map(a => [a.id, { tipo: a.tipo, estado: a.estado }]))), motivo);
+}
+
+async function modDestrancarCanal(canal, motivo) {
+  const guild = canal.guild;
+  const prev = db.modLocks[canal.id];
+  const mudancas = new Map();
+  if (prev) {
+    for (const [id, { tipo, estado }] of Object.entries(prev)) mudancas.set(id, { tipo, estado });
+  } else {
+    mudancas.set(guild.roles.everyone.id, { tipo: 0, estado: null });
+  }
+  await canal.permissionOverwrites.set(modMontarOverwrites(canal, mudancas), motivo);
+  if (prev) { delete db.modLocks[canal.id]; saveDB(); }
+}
+
+function modCanaisTrancaveis(guild) {
+  const referencia = [guild.roles.everyone, ID_CARGO_MEMBRO && guild.roles.cache.get(ID_CARGO_MEMBRO)].filter(Boolean);
+  const protegidos = new Set([...IDS_CANAIS_LOGS, ID_CANAL_LOGS_ARCLO, ID_CANAL_STATUS].filter(Boolean));
+  return [...guild.channels.cache.values()].filter(c => {
+    if (!MOD_TIPOS_TEXTO.includes(c.type)) return false;
+    if (protegidos.has(c.id) || ticketsAtivos.has(c.id) || db.modLocks[c.id]) return false;
+    return referencia.some(r => {
+      const p = c.permissionsFor(r);
+      return p?.has(PermissionFlagsBits.ViewChannel) && p?.has(PermissionFlagsBits.SendMessages);
+    });
+  });
+}
+
+async function modTrancarTudo(guild, motivo) {
+  let ok = 0, falhas = 0;
+  for (const canal of modCanaisTrancaveis(guild)) {
+    try { await modTrancarCanal(canal, motivo); ok++; } catch { falhas++; }
+  }
+  return { ok, falhas };
+}
+
+async function modDestrancarTudo(guild, motivo) {
+  let ok = 0, falhas = 0;
+  for (const id of Object.keys(db.modLocks)) {
+    const canal = await guild.channels.fetch(id).catch(() => null);
+    if (!canal) { delete db.modLocks[id]; continue; }
+    try { await modDestrancarCanal(canal, motivo); ok++; } catch { falhas++; }
+  }
+  saveDB();
+  return { ok, falhas };
+}
+
+// ---------- ocultar / desocultar canais (restaura as permissões originais de VISUALIZAÇÃO) ----------
+
+function modEstadoPerm(canal, id, flag) {
+  const ow = canal.permissionOverwrites.cache.get(id);
+  if (!ow) return null;
+  if (ow.allow.has(flag)) return true;
+  if (ow.deny.has(flag)) return false;
+  return null;
+}
+
+function modCargosStaff(guild) {
+  return [ID_CARGO_DONO, ID_CARGO_ADMIN, ID_CARGO_ADMIN_GERAL].filter(id => id && guild.roles.cache.has(id));
+}
+
+// Oculta o canal para os cargos em `alvosIds` (negando Ver Canal). Dono/Admin/Admin Geral e o bot continuam vendo.
+async function modOcultarCanal(canal, motivo, alvosIds) {
+  const guild = canal.guild;
+  const staff = modCargosStaff(guild);
+  const ocultar = [...new Set(alvosIds)].filter(id => !staff.includes(id));
+  const alvos = [
+    ...ocultar.map(id => ({ id, tipo: 0, estado: false })),
+    ...staff.map(id => ({ id, tipo: 0, estado: true }))
+  ];
+  if (guild.members.me) alvos.push({ id: guild.members.me.id, tipo: 1, estado: true });
+
+  if (!db.modOcultos[canal.id]) {
+    const prev = {};
+    for (const a of alvos) prev[a.id] = { tipo: a.tipo, estado: modEstadoPerm(canal, a.id, PermissionFlagsBits.ViewChannel) };
+    db.modOcultos[canal.id] = prev;
+    saveDB();
+  }
+  await canal.permissionOverwrites.set(
+    modMontarOverwrites(canal, new Map(alvos.map(a => [a.id, { tipo: a.tipo, estado: a.estado }])), PermissionFlagsBits.ViewChannel),
+    motivo
+  );
+}
+
+// Devolve a visualização como estava. Retorna false se o canal não foi ocultado pelo bot.
+async function modDesocultarCanal(canal, motivo) {
+  const prev = db.modOcultos[canal.id];
+  if (!prev) return false;
+  const mudancas = new Map(Object.entries(prev).map(([id, { tipo, estado }]) => [id, { tipo, estado }]));
+  await canal.permissionOverwrites.set(modMontarOverwrites(canal, mudancas, PermissionFlagsBits.ViewChannel), motivo);
+  delete db.modOcultos[canal.id];
+  saveDB();
+  return true;
+}
+
+// `!ocultar all`: canais que o cargo Membro enxerga e o @everyone NÃO enxerga.
+// Os canais visíveis ao @everyone ficam como estão. Retorna null se ID_CARGO_MEMBRO não estiver configurado.
+function modCanaisOcultaveis(guild) {
+  const membro = ID_CARGO_MEMBRO && guild.roles.cache.get(ID_CARGO_MEMBRO);
+  if (!membro) return null;
+  const lista = [...guild.channels.cache.values()].filter(c => {
+    if (c.type === ChannelType.GuildCategory || c.isThread?.() || typeof c.permissionOverwrites?.set !== 'function') return false;
+    if (ticketsAtivos.has(c.id) || db.modOcultos[c.id]) return false;
+    const everyoneVe = c.permissionsFor(guild.roles.everyone)?.has(PermissionFlagsBits.ViewChannel);
+    const membroVe = c.permissionsFor(membro)?.has(PermissionFlagsBits.ViewChannel);
+    return !everyoneVe && membroVe;
+  });
+  return { membro, lista };
+}
+
+// ---------- processamento de tarefas agendadas (ban/cargo temporário e lembretes) ----------
+
+async function processarTemporariosMod() {
+  if (!client?.isReady()) return;
+  const agora = Date.now();
+  let mudou = false;
+
+  for (const item of [...db.modTemp]) {
+    if (item.ate > agora) continue;
+    const guild = client.guilds.cache.get(item.guildId);
+    db.modTemp = db.modTemp.filter(x => x.id !== item.id);
+    mudou = true;
+    if (!guild) continue;
+    try {
+      if (item.tipo === 'unban') {
+        await guild.members.unban(item.userId, 'Ban temporário expirado').catch(() => {});
+        await modRegistrar({ guild, tipo: 'unban', alvoId: item.userId, autor: null, motivo: 'Ban temporário expirou automaticamente.' });
+      } else if (item.tipo === 'cargo') {
+        const membro = await modObterMembro(guild, item.userId);
+        if (membro) await membro.roles.remove(item.roleId, 'Cargo temporário expirado').catch(() => {});
+        await modRegistrar({ guild, tipo: 'remcargo', alvoId: item.userId, autor: null, motivo: 'Cargo temporário expirou.', extra: `Cargo: <@&${item.roleId}>` });
+      }
+    } catch (err) {
+      logErro('MODERACAO', 'Falha ao processar tarefa temporária:', err);
+    }
+  }
+
+  for (const l of [...db.modLembretes]) {
+    if (l.ate > agora) continue;
+    db.modLembretes = db.modLembretes.filter(x => x.id !== l.id);
+    mudou = true;
+    const canal = await client.channels.fetch(l.channelId).catch(() => null);
+    if (canal?.send) {
+      await canal.send({ content: `⏰ <@${l.userId}> **Lembrete:** ${cortar(l.texto, 1500)}`, allowedMentions: { users: [l.userId] } }).catch(() => {});
+    }
+  }
+
+  if (mudou) saveDB();
+}
+setInterval(() => processarTemporariosMod().catch(err => logErro('MODERACAO', 'Erro no processador agendado:', err)), 30 * 1000);
+
+// ---------- AutoMod (antilink / antispam) e Anti-raid ----------
+
+const MOD_REGEX_LINK = /(https?:\/\/|discord\.gg\/|discord(?:app)?\.com\/invite\/|www\.)\S+/i;
+const modSpamMapa = new Map();
+
+async function automoderacaoMod(message) {
+  const cfg = db.modConfig || {};
+  if (!message.guild || (!cfg.antilink?.on && !cfg.antispam?.on)) return false;
+  if (!message.member) return false;
+  if (isAdmin(message.member, message.author.id)) return false;
+  if (message.member.permissions.has(PermissionFlagsBits.ManageMessages)) return false;
+  if (ticketsAtivos.has(message.channel.id)) return false;
+
+  if (cfg.antilink?.on && MOD_REGEX_LINK.test(message.content || '')) {
+    await message.delete().catch(() => {});
+    const aviso = await message.channel.send({ content: `${E.erro} <@${message.author.id}>, links não são permitidos aqui.`, allowedMentions: { users: [message.author.id] } }).catch(() => null);
+    if (aviso) setTimeout(() => aviso.delete().catch(() => {}), 5000);
+    await modRegistrar({ guild: message.guild, tipo: 'automod', alvo: message.author, autor: client.user, motivo: 'Antilink: mensagem com link apagada.', extra: `Canal: <#${message.channel.id}>`, thread: true });
+    return true;
+  }
+
+  if (cfg.antispam?.on) {
+    const limite = cfg.antispam.limite || 6;
+    const janela = (cfg.antispam.janela || 6) * 1000;
+    const chave = `${message.guild.id}:${message.author.id}`;
+    const agora = Date.now();
+    const lista = (modSpamMapa.get(chave) || []).filter(t => agora - t < janela);
+    lista.push(agora);
+    modSpamMapa.set(chave, lista);
+    if (lista.length > limite) {
+      modSpamMapa.delete(chave);
+      await message.member.timeout(10 * 60 * 1000, 'AutoMod: spam').catch(() => {});
+      const recentes = await message.channel.messages.fetch({ limit: 30 }).catch(() => null);
+      if (recentes) {
+        const dele = recentes.filter(m => m.author.id === message.author.id && agora - m.createdTimestamp < janela + 2000);
+        await message.channel.bulkDelete(dele, true).catch(() => {});
+      }
+      await modRegistrar({ guild: message.guild, tipo: 'automod', alvo: message.author, autor: client.user, motivo: `Antispam: mais de ${limite} mensagens em ${janela / 1000}s. Silenciado por 10 min.`, extra: `Canal: <#${message.channel.id}>` });
+      return true;
+    }
+  }
+  return false;
+}
+
+const modRaidEntradas = [];
+let modRaidUltimoAlerta = 0;
+async function verificarAntiRaidMod(member) {
+  const cfg = db.modConfig?.antiraid;
+  if (!cfg?.on || member.user.bot) return;
+  const agora = Date.now();
+  modRaidEntradas.push(agora);
+  while (modRaidEntradas.length && agora - modRaidEntradas[0] > (cfg.janela || 10) * 1000) modRaidEntradas.shift();
+  if (modRaidEntradas.length < (cfg.limite || 8)) return;
+
+  const acao = cfg.acao === 'ban' ? 'ban' : 'kick';
+  await member.user.send(`Você foi removido de **${member.guild.name}** pelo sistema anti-raid (muitas entradas em pouco tempo). Se foi engano, tente entrar novamente mais tarde.`).catch(() => {});
+  if (acao === 'ban') await member.ban({ reason: 'Anti-raid' }).catch(() => {});
+  else await member.kick('Anti-raid').catch(() => {});
+
+  await modRegistrar({ guild: member.guild, tipo: acao === 'ban' ? 'ban' : 'kick', alvo: member.user, autor: client.user, motivo: 'Anti-raid: entrada em massa detectada.', thread: true });
+
+  if (agora - modRaidUltimoAlerta > 60 * 1000) {
+    modRaidUltimoAlerta = agora;
+    await enviarLogDiscord({
+      canal: 'moderacao',
+      titulo: '🚨 ANTI-RAID ACIONADO',
+      cor: 0xff0033,
+      descricao: `Mais de **${cfg.limite || 8}** entradas em **${cfg.janela || 10}s**. Novos membros estão sendo removidos (**${acao}**). Considere usar \`!lockdown\`.\nOs detalhes de cada remoção estão na thread de atividade de hoje.`
+    });
+  }
+}
+
+// ---------- comandos ----------
+
+async function tratarComandoModeracao(message, args, comandoBruto) {
+  if (!message.guild || !comandoBruto.startsWith('!')) return false;
+  const comando = MOD_ALIAS[comandoBruto] || comandoBruto;
+  const ehGeral = MOD_COMANDOS_GERAL.has(comando);
+  const ehStaff = MOD_COMANDOS_STAFF.has(comando);
+  if (!ehGeral && !ehStaff) return false;
+
+  if (ehGeral && !isAdminGeral(message.member, message.author.id)) {
+    await message.reply({ content: `${E.erro} Este comando é exclusivo do **Admin Geral**.`, allowedMentions: { repliedUser: false } }).catch(() => {});
+    return true;
+  }
+  if (ehStaff && !isAdmin(message.member, message.author.id)) {
+    await message.reply({ content: `${E.erro} Sem permissão!`, allowedMentions: { repliedUser: false } }).catch(() => {});
+    return true;
+  }
+
+  try {
+    await executarComandoModeracao(message, args, comando);
+  } catch (err) {
+    logErro('MODERACAO', `Erro em ${comando}:`, err);
+    await message.channel.send({ content: `${E.erro} Não consegui concluir \`${comando}\`: ${cortar(err?.message || 'erro desconhecido', 180)}`, allowedMentions: { parse: [] } }).catch(() => {});
+  }
+  return true;
+}
+
+async function executarComandoModeracao(message, args, comando) {
+  const guild = message.guild;
+  const autor = message.author;
+  const sem = { repliedUser: false, parse: [] };
+  const resp = conteudo => message.reply(typeof conteudo === 'string' ? { content: conteudo, allowedMentions: sem } : { ...conteudo, allowedMentions: sem }).catch(() => null);
+  const ok = txt => resp(`${E.ok} ${txt}`);
+  const erro = txt => resp(`${E.erro} ${txt}`);
+  const uso = txt => resp(`${E.aviso} Use: \`${txt}\``);
+  const motivoDe = i => cortar(args.slice(i).join(' ').trim(), 400) || 'Sem motivo informado.';
+  const avisoTemp = async txt => {
+    const m = await message.channel.send({ content: txt, allowedMentions: { parse: [] } }).catch(() => null);
+    if (m) setTimeout(() => m.delete().catch(() => {}), 5000);
+  };
+
+  switch (comando) {
+    // ===================== BANIMENTOS =====================
+    case '!ban': {
+      const id = modIdDe(args[1]);
+      if (!id) return uso('!ban @usuário (motivo)');
+      const motivo = motivoDe(2);
+      const membro = await modObterMembro(guild, id);
+      if (membro) { const e = modChecarHierarquia(message, membro); if (e) return erro(e); }
+      else if (id === autor.id || id === guild.ownerId || isOwner(id)) return erro('Alvo inválido.');
+      const user = membro?.user || (await client.users.fetch(id).catch(() => null));
+      if (!user) return erro('Usuário não encontrado.');
+      if (membro) await modAvisarDM(user, guild, 'Você foi banido', motivo);
+      await guild.members.ban(id, { reason: `${autor.tag}: ${motivo}` });
+      await modRegistrar({ guild, tipo: 'ban', alvo: user, autor, motivo });
+      return ok(`**${user.tag}** foi banido.`);
+    }
+
+    case '!tempban': {
+      const id = modIdDe(args[1]);
+      const dur = modParseDuracao(args[2]);
+      if (!id || !dur) return uso('!tempban @usuário 7d (motivo)  — ex.: 30m, 12h, 7d');
+      if (dur > 365 * 864e5) return erro('Duração máxima: 365 dias.');
+      const motivo = motivoDe(3);
+      const membro = await modObterMembro(guild, id);
+      if (membro) { const e = modChecarHierarquia(message, membro); if (e) return erro(e); }
+      else if (id === autor.id || id === guild.ownerId || isOwner(id)) return erro('Alvo inválido.');
+      const user = membro?.user || (await client.users.fetch(id).catch(() => null));
+      if (!user) return erro('Usuário não encontrado.');
+      if (membro) await modAvisarDM(user, guild, 'Você foi banido temporariamente', motivo, `\nDuração: ${modFormatarDuracao(dur)}`);
+      await guild.members.ban(id, { reason: `${autor.tag} (temp ${modFormatarDuracao(dur)}): ${motivo}` });
+      db.modTemp.push({ id: crypto.randomUUID(), tipo: 'unban', guildId: guild.id, userId: id, ate: Date.now() + dur });
+      saveDB();
+      await modRegistrar({ guild, tipo: 'tempban', alvo: user, autor, motivo, extra: `Duração: ${modFormatarDuracao(dur)} (termina <t:${Math.floor((Date.now() + dur) / 1000)}:R>)` });
+      return ok(`**${user.tag}** banido por **${modFormatarDuracao(dur)}**.`);
+    }
+
+    case '!unban': {
+      const id = modIdDe(args[1]);
+      if (!id) return uso('!unban [id do usuário] (motivo)');
+      const motivo = motivoDe(2);
+      const ban = await guild.bans.fetch(id).catch(() => null);
+      if (!ban) return erro('Esse usuário não está banido.');
+      await guild.members.unban(id, `${autor.tag}: ${motivo}`);
+      db.modTemp = db.modTemp.filter(t => !(t.tipo === 'unban' && t.userId === id));
+      saveDB();
+      await modRegistrar({ guild, tipo: 'unban', alvo: ban.user, autor, motivo });
+      return ok(`**${ban.user.tag}** foi desbanido.`);
+    }
+
+    case '!softban': {
+      const id = modIdDe(args[1]);
+      if (!id) return uso('!softban @usuário (motivo) — bane e desbane para apagar as mensagens recentes');
+      const motivo = motivoDe(2);
+      const membro = await modObterMembro(guild, id);
+      if (!membro) return erro('Membro não encontrado no servidor.');
+      const e = modChecarHierarquia(message, membro);
+      if (e) return erro(e);
+      await modAvisarDM(membro.user, guild, 'Você foi expulso (softban)', motivo);
+      await guild.members.ban(id, { reason: `${autor.tag} (softban): ${motivo}`, deleteMessageSeconds: 7 * 86400 });
+      await guild.members.unban(id, 'Softban').catch(() => {});
+      await modRegistrar({ guild, tipo: 'softban', alvo: membro.user, autor, motivo, extra: 'Mensagens dos últimos 7 dias apagadas.' });
+      return ok(`Softban aplicado em **${membro.user.tag}**.`);
+    }
+
+    case '!massban': {
+      const texto = args.slice(1).join(' ');
+      const [listaTxt, ...resto] = texto.split('|');
+      const ids = [...new Set((listaTxt.match(/\d{15,20}/g) || []))];
+      if (!ids.length) return uso('!massban id1 id2 id3 | motivo');
+      if (ids.length > 25) return erro('Máximo de 25 IDs por comando.');
+      const motivo = cortar(resto.join('|').trim(), 300) || 'Banimento em massa.';
+      const banidos = [], pulados = [];
+      for (const id of ids) {
+        const membro = await modObterMembro(guild, id);
+        if (membro && modChecarHierarquia(message, membro)) { pulados.push(id); continue; }
+        if (!membro && (id === autor.id || id === guild.ownerId || isOwner(id))) { pulados.push(id); continue; }
+        try { await guild.members.ban(id, { reason: `${autor.tag} (massban): ${motivo}` }); banidos.push(id); }
+        catch { pulados.push(id); }
+      }
+      await modRegistrar({ guild, tipo: 'massban', autor, motivo, extra: `${banidos.length} banido(s), ${pulados.length} ignorado(s)`, campos: [{ name: '🆔 IDs banidos', value: banidos.length ? banidos.map(i => `\`${i}\``).join(', ') : '—', inline: false }] });
+      return ok(`Massban concluído: **${banidos.length}** banido(s)${pulados.length ? `, **${pulados.length}** ignorado(s) (sem permissão/hierarquia)` : ''}.`);
+    }
+
+    case '!banlist': {
+      const bans = await guild.bans.fetch({ limit: 100 }).catch(() => null);
+      if (!bans) return erro('Não consegui buscar a lista de banidos.');
+      const itens = [...bans.values()].map((b, i) => `**${i + 1}.** **${b.user.tag}** (\`${b.user.id}\`) — ${cortar(b.reason || 'sem motivo', 80)}`);
+      return responderListaPaginada(message, { itens, titulo: '🔨 Membros Banidos', cor: COR.erro, porPagina: 8, vazio: `${E.ok} Nenhum membro banido.`, rodape: 'até os 100 mais recentes' });
+    }
+
+    // ===================== EXPULSÃO / SILÊNCIO =====================
+    case '!kick': {
+      const membro = await modObterMembro(guild, modIdDe(args[1]));
+      if (!membro) return uso('!kick @usuário (motivo)');
+      const e = modChecarHierarquia(message, membro);
+      if (e) return erro(e);
+      const motivo = motivoDe(2);
+      await modAvisarDM(membro.user, guild, 'Você foi expulso', motivo);
+      await membro.kick(`${autor.tag}: ${motivo}`);
+      await modRegistrar({ guild, tipo: 'kick', alvo: membro.user, autor, motivo });
+      return ok(`**${membro.user.tag}** foi expulso.`);
+    }
+
+    case '!mute': {
+      const membro = await modObterMembro(guild, modIdDe(args[1]));
+      const dur = modParseDuracao(args[2]);
+      if (!membro || !dur) return uso('!mute @usuário 10m (motivo)  — ex.: 30s, 10m, 2h, 7d (máx. 28d)');
+      if (dur > 28 * 864e5) return erro('O Discord limita o silêncio a 28 dias.');
+      const e = modChecarHierarquia(message, membro);
+      if (e) return erro(e);
+      const motivo = motivoDe(3);
+      await membro.timeout(dur, `${autor.tag}: ${motivo}`);
+      await modAvisarDM(membro.user, guild, 'Você foi silenciado', motivo, `\nDuração: ${modFormatarDuracao(dur)}`);
+      await modRegistrar({ guild, tipo: 'mute', alvo: membro.user, autor, motivo, extra: `Duração: ${modFormatarDuracao(dur)}` });
+      return ok(`**${membro.user.tag}** silenciado por **${modFormatarDuracao(dur)}**.`);
+    }
+
+    case '!unmute': {
+      const membro = await modObterMembro(guild, modIdDe(args[1]));
+      if (!membro) return uso('!unmute @usuário (motivo)');
+      if (!membro.isCommunicationDisabled()) return erro('Esse membro não está silenciado.');
+      const motivo = motivoDe(2);
+      await membro.timeout(null, `${autor.tag}: ${motivo}`);
+      await modRegistrar({ guild, tipo: 'unmute', alvo: membro.user, autor, motivo });
+      return ok(`Silêncio de **${membro.user.tag}** removido.`);
+    }
+
+    // ===================== APELIDO / INFO / HISTÓRICO / NOTAS =====================
+    case '!nick':
+    case '!resetnick': {
+      const membro = await modObterMembro(guild, modIdDe(args[1]));
+      const novo = comando === '!resetnick' ? null : cortar(args.slice(2).join(' ').trim(), 32);
+      if (!membro || (comando === '!nick' && !novo)) return uso(comando === '!nick' ? '!nick @usuário [novo apelido]' : '!resetnick @usuário');
+      const e = modChecarHierarquia(message, membro);
+      if (e) return erro(e);
+      const antes = membro.displayName;
+      await membro.setNickname(novo, `${autor.tag}`);
+      await modRegistrar({ guild, tipo: 'nick', alvo: membro.user, autor, extra: `${antes} → ${novo || '(original)'}` });
+      return ok(`Apelido de **${membro.user.tag}** ${novo ? `alterado para **${novo}**` : 'resetado'}.`);
+    }
+
+    case '!userinfo': {
+      const id = modIdDe(args[1]) || autor.id;
+      const membro = await modObterMembro(guild, id);
+      const user = membro?.user || (await client.users.fetch(id).catch(() => null));
+      if (!user) return erro('Usuário não encontrado.');
+      const historico = db.modHistorico[id] || [];
+      const cargos = membro ? [...membro.roles.cache.values()].filter(r => r.id !== guild.id).sort((a, b) => b.position - a.position).slice(0, 15).map(r => `<@&${r.id}>`).join(' ') || '—' : '—';
+      const embed = new EmbedBuilder()
+        .setColor(COR.info)
+        .setTitle(`👤 ${user.tag}`)
+        .setThumbnail(user.displayAvatarURL({ size: 256 }))
+        .addFields(
+          { name: '🆔 ID', value: `\`${user.id}\``, inline: true },
+          { name: '🤖 Bot', value: user.bot ? 'Sim' : 'Não', inline: true },
+          { name: '📅 Conta criada', value: `<t:${Math.floor(user.createdTimestamp / 1000)}:R>`, inline: true },
+          { name: '📥 Entrou no servidor', value: membro?.joinedTimestamp ? `<t:${Math.floor(membro.joinedTimestamp / 1000)}:R>` : 'Não está no servidor', inline: true },
+          { name: '🔇 Silenciado', value: membro?.isCommunicationDisabled() ? `Até <t:${Math.floor(membro.communicationDisabledUntilTimestamp / 1000)}:R>` : 'Não', inline: true },
+          { name: '⚖️ Punições registradas', value: String(historico.length), inline: true },
+          { name: '🏷️ Cargos', value: cargos.slice(0, 1000), inline: false }
+        )
+        .setTimestamp();
+      return resp({ embeds: [embed] });
+    }
+
+    case '!historico': {
+      const id = modIdDe(args[1]);
+      if (!id) return uso('!historico @usuário');
+      const user = await client.users.fetch(id).catch(() => null);
+      const itens = (db.modHistorico[id] || []).slice().reverse().map(h => `• <t:${Math.floor(h.at / 1000)}:d> **${h.tipo}** por ${h.autorTag}${h.motivo ? ` — ${cortar(h.motivo, 90)}` : ''}`);
+      return responderListaPaginada(message, { itens, titulo: `⚖️ Histórico — ${user?.tag || id}`, cor: COR.aviso, porPagina: 10, vazio: `${E.ok} Esse usuário não tem punições registradas.` });
+    }
+
+    case '!notauser': {
+      if ((args[1] || '').toLowerCase() === 'remover') {
+        const id = modIdDe(args[2]);
+        const n = parseInt(args[3], 10);
+        const notas = db.modNotas[id] || [];
+        if (!id || !n || n < 1 || n > notas.length) return uso('!nota_user remover @usuário [n]');
+        notas.splice(n - 1, 1);
+        saveDB();
+        return ok(`Nota **${n}** removida.`);
+      }
+      const id = modIdDe(args[1]);
+      const texto = cortar(args.slice(2).join(' ').trim(), 500);
+      if (!id || !texto) return uso('!nota_user @usuário [texto]  •  !nota_user remover @usuário [n]');
+      const lista = (db.modNotas[id] = db.modNotas[id] || []);
+      lista.push({ at: Date.now(), autorId: autor.id, autorTag: autor.tag, texto });
+      if (lista.length > 50) lista.shift();
+      saveDB();
+      await modRegistrar({ guild, tipo: 'nota', alvoId: id, autor, motivo: texto });
+      return ok('Nota interna salva.');
+    }
+
+    case '!notasuser': {
+      const id = modIdDe(args[1]);
+      if (!id) return uso('!notas_user @usuário');
+      const user = await client.users.fetch(id).catch(() => null);
+      const itens = (db.modNotas[id] || []).map((n, i) => `**${i + 1}.** <t:${Math.floor(n.at / 1000)}:d> — ${n.autorTag}: ${cortar(n.texto, 200)}`);
+      return responderListaPaginada(message, { itens, titulo: `📝 Notas — ${user?.tag || id}`, cor: COR.info, porPagina: 6, vazio: `${E.ok} Nenhuma nota para esse usuário.` });
+    }
+
+    // ===================== CANAIS =====================
+    case '!lock':
+    case '!unlock': {
+      const canal = (await modObterCanal(guild, args[1])) || message.channel;
+      if (!MOD_TIPOS_TEXTO.includes(canal.type)) return erro('Use em um canal de texto.');
+      const motivo = motivoDe(modIdDe(args[1]) ? 2 : 1);
+      if (comando === '!lock') {
+        await modTrancarCanal(canal, `${autor.tag}: ${motivo}`);
+        await modRegistrar({ guild, tipo: 'lock', autor, motivo, extra: `Canal: <#${canal.id}>` });
+        await canal.send({ content: `🔒 Este canal foi trancado pela equipe.`, allowedMentions: { parse: [] } }).catch(() => {});
+        return ok(`<#${canal.id}> trancado.`);
+      }
+      await modDestrancarCanal(canal, `${autor.tag}: ${motivo}`);
+      await modRegistrar({ guild, tipo: 'unlock', autor, motivo, extra: `Canal: <#${canal.id}>` });
+      await canal.send({ content: `🔓 Este canal foi destrancado.`, allowedMentions: { parse: [] } }).catch(() => {});
+      return ok(`<#${canal.id}> destrancado.`);
+    }
+
+    case '!ocultar': {
+      const sub = (args[1] || '').toLowerCase();
+      if (sub === 'all' || sub === 'todos') {
+        const alvo = modCanaisOcultaveis(guild);
+        if (!alvo) return erro('Defina a variável `ID_CARGO_MEMBRO` (ID do cargo Membro) para usar `!ocultar all`.');
+        if (!alvo.lista.length) return erro('Nenhum canal para ocultar: os que o cargo Membro vê já estão visíveis ao @everyone ou já foram ocultados.');
+        const motivo = motivoDe(2);
+        const aviso = await resp(`${E.espera} Ocultando **${alvo.lista.length}** canais...`);
+        let feitos = 0, falhas = 0;
+        for (const c of alvo.lista) {
+          try { await modOcultarCanal(c, `${autor.tag}: ocultar all — ${motivo}`, [alvo.membro.id]); feitos++; } catch { falhas++; }
+        }
+        await modRegistrar({ guild, tipo: 'ocultarall', autor, motivo, extra: `${feitos} canal(is) ocultado(s)${falhas ? `, ${falhas} falha(s)` : ''}` });
+        return aviso ? aviso.edit({ content: `${E.ok} **${feitos}** canais ocultados${falhas ? ` (${falhas} falharam)` : ''}. Use \`!desocultar all\` para mostrar de novo.` }).catch(() => {}) : null;
+      }
+
+      const canalInformado = await modObterCanal(guild, args[1]);
+      const canal = canalInformado || message.channel;
+      const motivo = motivoDe(canalInformado ? 2 : 1);
+      if (canal.type === ChannelType.GuildCategory || canal.isThread?.() || typeof canal.permissionOverwrites?.set !== 'function') return erro('Esse tipo de canal não pode ser ocultado.');
+      if (ticketsAtivos.has(canal.id)) return erro('Esse é um ticket ativo. Use `!fechar` para encerrá-lo.');
+      if (db.modOcultos[canal.id]) return erro(`<#${canal.id}> já está oculto. Use \`!desocultar\` para mostrar.`);
+      const alvos = [guild.roles.everyone.id];
+      if (ID_CARGO_MEMBRO && guild.roles.cache.has(ID_CARGO_MEMBRO)) alvos.push(ID_CARGO_MEMBRO);
+      for (const o of canal.permissionOverwrites.cache.values()) {
+        if (o.type === 0 && o.allow.has(PermissionFlagsBits.ViewChannel)) alvos.push(o.id);
+      }
+      await modOcultarCanal(canal, `${autor.tag}: ${motivo}`, alvos);
+      await modRegistrar({ guild, tipo: 'ocultar', autor, motivo, extra: `Canal: <#${canal.id}>` });
+      return ok(`<#${canal.id}> ocultado. Só Dono, Admin e Admin Geral continuam vendo.`);
+    }
+
+    case '!desocultar': {
+      const sub = (args[1] || '').toLowerCase();
+      if (sub === 'all' || sub === 'todos') {
+        const ids = Object.keys(db.modOcultos);
+        if (!ids.length) return erro('Nenhum canal foi ocultado pelo bot.');
+        const aviso = await resp(`${E.espera} Mostrando **${ids.length}** canais...`);
+        let feitos = 0, falhas = 0;
+        for (const id of ids) {
+          const c = await guild.channels.fetch(id).catch(() => null);
+          if (!c) { delete db.modOcultos[id]; continue; }
+          try { if (await modDesocultarCanal(c, `${autor.tag}: desocultar all`)) feitos++; } catch { falhas++; }
+        }
+        saveDB();
+        await modRegistrar({ guild, tipo: 'desocultarall', autor, extra: `${feitos} canal(is) visível(is) novamente${falhas ? `, ${falhas} falha(s)` : ''}` });
+        return aviso ? aviso.edit({ content: `${E.ok} **${feitos}** canais visíveis novamente${falhas ? ` (${falhas} falharam)` : ''}.` }).catch(() => {}) : null;
+      }
+
+      const canalInformado = await modObterCanal(guild, args[1]);
+      const canal = canalInformado || message.channel;
+      if (!(await modDesocultarCanal(canal, `${autor.tag}: desocultar`))) return erro(`<#${canal.id}> não foi ocultado pelo bot.`);
+      await modRegistrar({ guild, tipo: 'desocultar', autor, extra: `Canal: <#${canal.id}>` });
+      return ok(`<#${canal.id}> visível novamente.`);
+    }
+
+    case '!slowmode': {
+      const alvoTxt = (args[1] || '').toLowerCase();
+      const segundos = alvoTxt === 'off' ? 0 : parseInt(args[1], 10);
+      if (!Number.isInteger(segundos) || segundos < 0 || segundos > 21600) return uso('!slowmode [segundos 0-21600 | off] (#canal)');
+      const canal = (await modObterCanal(guild, args[2])) || message.channel;
+      if (typeof canal.setRateLimitPerUser !== 'function') return erro('Esse canal não aceita modo lento.');
+      await canal.setRateLimitPerUser(segundos, `${autor.tag}`);
+      await modRegistrar({ guild, tipo: 'slowmode', autor, extra: `Canal: <#${canal.id}> — ${segundos ? `${segundos}s` : 'desativado'}` });
+      return ok(`Modo lento em <#${canal.id}>: **${segundos ? `${segundos}s` : 'desativado'}**.`);
+    }
+
+    case '!lockall': {
+      const aviso = await resp(`${E.espera} Trancando os canais públicos...`);
+      const r = await modTrancarTudo(guild, `${autor.tag}: lockall`);
+      await modRegistrar({ guild, tipo: 'lockall', autor, extra: `${r.ok} canal(is) trancado(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}` });
+      return aviso ? aviso.edit({ content: `${E.ok} **${r.ok}** canais trancados${r.falhas ? ` (${r.falhas} falharam)` : ''}. Use \`!unlockall\` para liberar.` }).catch(() => {}) : null;
+    }
+
+    case '!unlockall': {
+      const aviso = await resp(`${E.espera} Destrancando os canais...`);
+      const r = await modDestrancarTudo(guild, `${autor.tag}: unlockall`);
+      await modRegistrar({ guild, tipo: 'unlockall', autor, extra: `${r.ok} canal(is) destrancado(s)${r.falhas ? `, ${r.falhas} falha(s)` : ''}` });
+      return aviso ? aviso.edit({ content: `${E.ok} **${r.ok}** canais destrancados${r.falhas ? ` (${r.falhas} falharam)` : ''}.` }).catch(() => {}) : null;
+    }
+
+    case '!lockdown': {
+      const motivo = motivoDe(1);
+      const aviso = await resp(`${E.sirene} Ativando LOCKDOWN...`);
+      db.modConfig.lockdown = { on: true, por: autor.id, em: Date.now(), antiraidAnterior: db.modConfig.antiraid || null };
+      db.modConfig.antiraid = { on: true, limite: 5, janela: 10, acao: 'kick' };
+      saveDB();
+      const r = await modTrancarTudo(guild, `${autor.tag}: lockdown — ${motivo}`);
+      await modRegistrar({ guild, tipo: 'lockdown', autor, motivo, extra: `${r.ok} canal(is) trancado(s). Anti-raid ativado.` });
+      return aviso ? aviso.edit({ content: `${E.sirene} **LOCKDOWN ATIVO** — **${r.ok}** canais trancados e anti-raid ligado. Use \`!unlockdown\` para encerrar.` }).catch(() => {}) : null;
+    }
+
+    case '!unlockdown': {
+      const aviso = await resp(`${E.espera} Encerrando lockdown...`);
+      const anterior = db.modConfig.lockdown?.antiraidAnterior || null;
+      db.modConfig.antiraid = anterior || { on: false, limite: 8, janela: 10, acao: 'kick' };
+      delete db.modConfig.lockdown;
+      saveDB();
+      const r = await modDestrancarTudo(guild, `${autor.tag}: fim do lockdown`);
+      await modRegistrar({ guild, tipo: 'unlockdown', autor, extra: `${r.ok} canal(is) destrancado(s).` });
+      return aviso ? aviso.edit({ content: `${E.ok} Lockdown encerrado — **${r.ok}** canais liberados.` }).catch(() => {}) : null;
+    }
+
+    case '!limparuser':
+    case '!limparbots':
+    case '!limparlinks': {
+      let filtro, qtd, rotulo;
+      if (comando === '!limparuser') {
+        const id = modIdDe(args[1]);
+        if (!id) return uso('!limparuser @usuário (qtd até 100)');
+        qtd = parseInt(args[2], 10) || 50;
+        filtro = m => m.author.id === id;
+        rotulo = `mensagens de <@${id}>`;
+      } else if (comando === '!limparbots') {
+        qtd = parseInt(args[1], 10) || 50;
+        filtro = m => m.author.bot;
+        rotulo = 'mensagens de bots';
+      } else {
+        qtd = parseInt(args[1], 10) || 50;
+        filtro = m => MOD_REGEX_LINK.test(m.content || '');
+        rotulo = 'mensagens com link';
+      }
+      qtd = Math.min(Math.max(qtd, 1), 100);
+      await message.delete().catch(() => {});
+      const buscadas = await message.channel.messages.fetch({ limit: 100 }).catch(() => null);
+      if (!buscadas) return avisoTemp(`${E.erro} Não consegui ler as mensagens.`);
+      const alvos = [...buscadas.filter(filtro).values()].slice(0, qtd);
+      const apagadas = alvos.length ? await message.channel.bulkDelete(alvos, true).catch(() => null) : null;
+      await modRegistrar({ guild, tipo: 'limpar', autor, extra: `${apagadas?.size || 0} ${rotulo} em <#${message.channel.id}>` });
+      return avisoTemp(`🧹 **${apagadas?.size || 0}** ${rotulo} apagadas por **${autor.tag}**.`);
+    }
+
+    case '!pin':
+    case '!unpin': {
+      const id = modIdDe(args[1]);
+      if (!id) return uso(`${comando} [id da mensagem]`);
+      const alvo = await message.channel.messages.fetch(id).catch(() => null);
+      if (!alvo) return erro('Mensagem não encontrada neste canal.');
+      if (comando === '!pin') await alvo.pin(autor.tag); else await alvo.unpin(autor.tag);
+      await modRegistrar({ guild, tipo: comando === '!pin' ? 'pin' : 'unpin', autor, extra: `Canal: <#${message.channel.id}> — [mensagem](${alvo.url})` });
+      return ok(comando === '!pin' ? 'Mensagem fixada.' : 'Mensagem desafixada.');
+    }
+
+    case '!criarcanal': {
+      const ultimo = (args[args.length - 1] || '').toLowerCase();
+      const voz = ultimo === 'voz';
+      const nomeArgs = ['voz', 'texto'].includes(ultimo) ? args.slice(1, -1) : args.slice(1);
+      const nome = nomeArgs.join('-').toLowerCase().replace(/[^a-z0-9\-_à-ú]/gi, '').slice(0, 90);
+      if (!nome) return uso('!criarcanal [nome] (texto|voz)');
+      const canal = await guild.channels.create({
+        name: nome,
+        type: voz ? ChannelType.GuildVoice : ChannelType.GuildText,
+        parent: message.channel.parentId || undefined,
+        reason: autor.tag
+      });
+      await modRegistrar({ guild, tipo: 'criarcanal', autor, extra: `<#${canal.id}> (${voz ? 'voz' : 'texto'})` });
+      return ok(`Canal criado: <#${canal.id}>.`);
+    }
+
+    case '!delcanal': {
+      const canal = await modObterCanal(guild, args[1]);
+      if (!canal) return uso('!delcanal #canal confirmar');
+      if ((args[2] || '').toLowerCase() !== 'confirmar') return resp(`${E.aviso} Isso apaga **#${canal.name}** para sempre. Confirme com: \`!delcanal <#${canal.id}> confirmar\``);
+      const protegidos = new Set([...IDS_CANAIS_LOGS, ID_CANAL_LOGS_ARCLO, ID_CANAL_STATUS, ID_CANAL_AVALIACOES, ID_CANAL_GERAR].filter(Boolean));
+      if (protegidos.has(canal.id)) return erro('Esse canal é usado pelo bot (logs/painéis) e está protegido.');
+      if (ticketsAtivos.has(canal.id)) return erro('Esse é um ticket ativo. Use `!fechar` para encerrá-lo com transcript.');
+      const nome = canal.name;
+      await modRegistrar({ guild, tipo: 'delcanal', autor, extra: `#${nome} (\`${canal.id}\`)` });
+      await canal.delete(`${autor.tag}`);
+      return canal.id === message.channel.id ? null : ok(`Canal **#${nome}** deletado.`);
+    }
+
+    case '!clonarcanal': {
+      const canal = (await modObterCanal(guild, args[1])) || message.channel;
+      if (ticketsAtivos.has(canal.id)) return erro('Não é possível clonar um ticket ativo.');
+      const novo = await canal.clone({ reason: autor.tag });
+      await modRegistrar({ guild, tipo: 'clonarcanal', autor, extra: `<#${canal.id}> → <#${novo.id}>` });
+      return ok(`Canal clonado: <#${novo.id}>.`);
+    }
+
+    case '!movercanal': {
+      const canal = await modObterCanal(guild, args[1]);
+      const categoria = await modObterCanal(guild, args[2]);
+      if (!canal || !categoria || categoria.type !== ChannelType.GuildCategory) return uso('!mover_canal #canal [ID da categoria]');
+      await canal.setParent(categoria.id, { lockPermissions: false, reason: autor.tag });
+      await modRegistrar({ guild, tipo: 'movercanal', autor, extra: `<#${canal.id}> → **${categoria.name}**` });
+      return ok(`<#${canal.id}> movido para **${categoria.name}**.`);
+    }
+
+    case '!say': {
+      const alvoCanal = await modObterCanal(guild, args[1]);
+      const texto = args.slice(alvoCanal ? 2 : 1).join(' ').trim();
+      const destino = alvoCanal || message.channel;
+      if (!texto || typeof destino.send !== 'function') return uso('!say (#canal) [texto]');
+      await message.delete().catch(() => {});
+      await destino.send({ content: texto.slice(0, 2000), allowedMentions: { parse: [] } });
+      await modRegistrar({ guild, tipo: 'say', autor, motivo: texto, extra: `Canal: <#${destino.id}>` });
+      return null;
+    }
+
+    case '!embed': {
+      const bruto = args.slice(1).join(' ').trim();
+      if (!bruto) return uso('!embed [título] | [texto]');
+      const [titulo, ...resto] = bruto.split('|');
+      const embed = new EmbedBuilder().setColor(COR.padrao).setTimestamp();
+      if (resto.length) { embed.setTitle(cortar(titulo.trim(), 256)); embed.setDescription(cortar(resto.join('|').trim(), 4000)); }
+      else embed.setDescription(cortar(bruto, 4000));
+      await message.delete().catch(() => {});
+      await message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+      await modRegistrar({ guild, tipo: 'embed', autor, motivo: bruto, extra: `Canal: <#${message.channel.id}>` });
+      return null;
+    }
+
+    // ===================== CARGOS =====================
+    case '!addcargo':
+    case '!remcargo': {
+      const membro = await modObterMembro(guild, modIdDe(args[1]));
+      const cargo = modObterCargo(guild, args[2]);
+      if (!membro || !cargo) return uso(`${comando} @usuário @cargo`);
+      const e = modChecarCargo(message, cargo);
+      if (e) return erro(e);
+      if (comando === '!addcargo') await membro.roles.add(cargo, autor.tag); else await membro.roles.remove(cargo, autor.tag);
+      await modRegistrar({ guild, tipo: comando === '!addcargo' ? 'addcargo' : 'remcargo', alvo: membro.user, autor, extra: `Cargo: <@&${cargo.id}>` });
+      return ok(`Cargo **${cargo.name}** ${comando === '!addcargo' ? 'adicionado a' : 'removido de'} **${membro.user.tag}**.`);
+    }
+
+    case '!tempcargo': {
+      const membro = await modObterMembro(guild, modIdDe(args[1]));
+      const cargo = modObterCargo(guild, args[2]);
+      const dur = modParseDuracao(args[3]);
+      if (!membro || !cargo || !dur) return uso('!tempcargo @usuário @cargo 7d');
+      if (dur > 365 * 864e5) return erro('Duração máxima: 365 dias.');
+      const e = modChecarCargo(message, cargo);
+      if (e) return erro(e);
+      await membro.roles.add(cargo, `${autor.tag} (temporário ${modFormatarDuracao(dur)})`);
+      db.modTemp.push({ id: crypto.randomUUID(), tipo: 'cargo', guildId: guild.id, userId: membro.id, roleId: cargo.id, ate: Date.now() + dur });
+      saveDB();
+      await modRegistrar({ guild, tipo: 'tempcargo', alvo: membro.user, autor, extra: `Cargo: <@&${cargo.id}> por ${modFormatarDuracao(dur)}` });
+      return ok(`Cargo **${cargo.name}** dado a **${membro.user.tag}** por **${modFormatarDuracao(dur)}**.`);
+    }
+
+    case '!criarcargo': {
+      const ultimo = args[args.length - 1] || '';
+      const temCor = /^#?[0-9a-f]{6}$/i.test(ultimo);
+      const nome = cortar((temCor ? args.slice(1, -1) : args.slice(1)).join(' ').trim(), 100);
+      if (!nome) return uso('!criarcargo [nome] (#cor)');
+      const cargo = await guild.roles.create({ name: nome, color: temCor ? `#${ultimo.replace('#', '')}` : undefined, mentionable: false, reason: autor.tag });
+      await modRegistrar({ guild, tipo: 'criarcargo', autor, extra: `<@&${cargo.id}>` });
+      return ok(`Cargo **${cargo.name}** criado (\`${cargo.id}\`).`);
+    }
+
+    case '!delcargo': {
+      const cargo = modObterCargo(guild, args[1]);
+      if (!cargo) return uso('!delcargo @cargo confirmar');
+      const e = modChecarCargo(message, cargo);
+      if (e) return erro(e);
+      if ([ID_CARGO_DONO, ID_CARGO_ADMIN, ID_CARGO_ADMIN_GERAL, ID_CARGO_CLIENTE, ID_CARGO_BOOSTER, ID_CARGO_MEMBRO].filter(Boolean).includes(cargo.id)) return erro('Esse cargo é usado pelo bot e está protegido.');
+      if ((args[2] || '').toLowerCase() !== 'confirmar') return resp(`${E.aviso} Isso apaga o cargo **${cargo.name}** de ${cargo.members.size} membro(s). Confirme com: \`!delcargo <@&${cargo.id}> confirmar\``);
+      const nome = cargo.name;
+      await modRegistrar({ guild, tipo: 'delcargo', autor, extra: `${nome} (\`${cargo.id}\`)` });
+      await cargo.delete(autor.tag);
+      return ok(`Cargo **${nome}** deletado.`);
+    }
+
+    case '!cargoinfo': {
+      const cargo = modObterCargo(guild, args[1]);
+      if (!cargo) return uso('!cargoinfo @cargo');
+      const principais = ['Administrator', 'ManageGuild', 'ManageRoles', 'ManageChannels', 'BanMembers', 'KickMembers', 'ModerateMembers', 'ManageMessages', 'MentionEveryone'].filter(p => cargo.permissions.has(PermissionFlagsBits[p]));
+      const embed = new EmbedBuilder()
+        .setColor(cargo.color || COR.info)
+        .setTitle(`🏷️ ${cargo.name}`)
+        .addFields(
+          { name: '🆔 ID', value: `\`${cargo.id}\``, inline: true },
+          { name: '👥 Membros', value: String(cargo.members.size), inline: true },
+          { name: '📊 Posição', value: String(cargo.position), inline: true },
+          { name: '🎨 Cor', value: cargo.hexColor, inline: true },
+          { name: '📣 Mencionável', value: cargo.mentionable ? 'Sim' : 'Não', inline: true },
+          { name: '📌 Separado na lista', value: cargo.hoist ? 'Sim' : 'Não', inline: true },
+          { name: '📅 Criado', value: `<t:${Math.floor(cargo.createdTimestamp / 1000)}:R>`, inline: true },
+          { name: '🔑 Permissões-chave', value: principais.join(', ') || 'Nenhuma', inline: false }
+        )
+        .setTimestamp();
+      return resp({ embeds: [embed] });
+    }
+
+    case '!massrole': {
+      const origem = modObterCargo(guild, args[1]) || (args[1] === 'todos' ? guild.roles.everyone : null);
+      const destino = modObterCargo(guild, args[2]);
+      if (!origem || !destino) return uso('!massrole @cargo_origem @cargo_destino  (dá o destino a todos que têm a origem)');
+      const e = modChecarCargo(message, destino);
+      if (e) return erro(e);
+      const aviso = await resp(`${E.espera} Buscando membros...`);
+      const todos = await guild.members.fetch();
+      const alvos = [...todos.filter(m => !m.user.bot && m.roles.cache.has(origem.id) && !m.roles.cache.has(destino.id)).values()];
+      if (alvos.length > 1000) return aviso?.edit({ content: `${E.erro} Seriam **${alvos.length}** membros (máx. 1000 por comando).` }).catch(() => {});
+      let feitos = 0;
+      for (const m of alvos) { try { await m.roles.add(destino, `${autor.tag}: massrole`); feitos++; } catch {} }
+      await modRegistrar({ guild, tipo: 'massrole', autor, extra: `<@&${destino.id}> dado a ${feitos}/${alvos.length} membro(s) de ${origem.id === guild.id ? '@everyone' : `<@&${origem.id}>`}` });
+      return aviso?.edit({ content: `${E.ok} Cargo **${destino.name}** aplicado a **${feitos}** membro(s).` }).catch(() => {});
+    }
+
+    // ===================== VOZ =====================
+    case '!vcmute':
+    case '!vcunmute':
+    case '!vckick':
+    case '!vcmove': {
+      const membro = await modObterMembro(guild, modIdDe(args[1]));
+      if (!membro) return uso(comando === '!vcmove' ? '!vcmove @usuário #canal-de-voz' : `${comando} @usuário`);
+      if (!membro.voice?.channel) return erro('Esse membro não está em um canal de voz.');
+      if (comando !== '!vcunmute') { const e = modChecarHierarquia(message, membro); if (e) return erro(e); }
+      let detalhe;
+      if (comando === '!vcmute') { await membro.voice.setMute(true, autor.tag); detalhe = 'Silenciado no servidor'; }
+      else if (comando === '!vcunmute') { await membro.voice.setMute(false, autor.tag); detalhe = 'Silêncio de voz removido'; }
+      else if (comando === '!vckick') { await membro.voice.disconnect(autor.tag); detalhe = 'Desconectado da call'; }
+      else {
+        const destino = await modObterCanal(guild, args[2]);
+        if (!destino || !destino.isVoiceBased()) return erro('Informe um canal de voz válido.');
+        await membro.voice.setChannel(destino, autor.tag);
+        detalhe = `Movido para <#${destino.id}>`;
+      }
+      await modRegistrar({ guild, tipo: 'voz', alvo: membro.user, autor, extra: detalhe });
+      return ok(`${detalhe}: **${membro.user.tag}**.`);
+    }
+
+    // ===================== SERVIDOR / PROTEÇÕES =====================
+    case '!serverinfo': {
+      const canais = guild.channels.cache;
+      const dono = await guild.fetchOwner().catch(() => null);
+      const embed = new EmbedBuilder()
+        .setColor(COR.info)
+        .setTitle(`🏰 ${guild.name}`)
+        .setThumbnail(guild.iconURL({ size: 256 }))
+        .addFields(
+          { name: '🆔 ID', value: `\`${guild.id}\``, inline: true },
+          { name: '👑 Dono', value: dono ? `<@${dono.id}>` : '—', inline: true },
+          { name: '📅 Criado', value: `<t:${Math.floor(guild.createdTimestamp / 1000)}:R>`, inline: true },
+          { name: '👥 Membros', value: String(guild.memberCount), inline: true },
+          { name: '💬 Canais', value: `${canais.filter(c => MOD_TIPOS_TEXTO.includes(c.type)).size} texto • ${canais.filter(c => c.isVoiceBased()).size} voz`, inline: true },
+          { name: '🏷️ Cargos', value: String(guild.roles.cache.size - 1), inline: true },
+          { name: '💎 Boosts', value: `${guild.premiumSubscriptionCount || 0} (nível ${guild.premiumTier})`, inline: true },
+          { name: '🔐 Verificação', value: String(guild.verificationLevel), inline: true }
+        )
+        .setTimestamp();
+      return resp({ embeds: [embed] });
+    }
+
+    case '!antiraid': {
+      const cfg = (db.modConfig.antiraid = db.modConfig.antiraid || { on: false, limite: 8, janela: 10, acao: 'kick' });
+      const sub = (args[1] || 'status').toLowerCase();
+      if (sub === 'off') { cfg.on = false; }
+      else if (sub === 'on') {
+        cfg.on = true;
+        const lim = parseInt(args[2], 10), jan = parseInt(args[3], 10);
+        if (lim >= 2 && lim <= 100) cfg.limite = lim;
+        if (jan >= 3 && jan <= 120) cfg.janela = jan;
+        if (['kick', 'ban'].includes((args[4] || '').toLowerCase())) cfg.acao = args[4].toLowerCase();
+      } else if (sub !== 'status') return uso('!antiraid [on (limite) (segundos) (kick|ban) | off | status]');
+      saveDB();
+      if (sub !== 'status') await modRegistrar({ guild, tipo: 'config', autor, extra: `Anti-raid ${cfg.on ? 'ATIVADO' : 'desativado'} — ${cfg.limite} entradas/${cfg.janela}s → ${cfg.acao}` });
+      return resp(`🛡️ **Anti-raid:** ${cfg.on ? '🟢 ligado' : '🔴 desligado'} — ${cfg.limite} entradas em ${cfg.janela}s → **${cfg.acao}**`);
+    }
+
+    case '!antilink': {
+      const cfg = (db.modConfig.antilink = db.modConfig.antilink || { on: false });
+      const sub = (args[1] || 'status').toLowerCase();
+      if (sub === 'on') cfg.on = true; else if (sub === 'off') cfg.on = false; else if (sub !== 'status') return uso('!antilink [on|off|status]');
+      saveDB();
+      if (sub !== 'status') await modRegistrar({ guild, tipo: 'config', autor, extra: `Antilink ${cfg.on ? 'ATIVADO' : 'desativado'}` });
+      return resp(`🔗 **Antilink:** ${cfg.on ? '🟢 ligado' : '🔴 desligado'} (staff e tickets são isentos)`);
+    }
+
+    case '!antispam': {
+      const cfg = (db.modConfig.antispam = db.modConfig.antispam || { on: false, limite: 6, janela: 6 });
+      const sub = (args[1] || 'status').toLowerCase();
+      if (sub === 'on') {
+        cfg.on = true;
+        const lim = parseInt(args[2], 10), jan = parseInt(args[3], 10);
+        if (lim >= 3 && lim <= 30) cfg.limite = lim;
+        if (jan >= 2 && jan <= 60) cfg.janela = jan;
+      } else if (sub === 'off') cfg.on = false;
+      else if (sub !== 'status') return uso('!antispam [on (mensagens) (segundos) | off | status]');
+      saveDB();
+      if (sub !== 'status') await modRegistrar({ guild, tipo: 'config', autor, extra: `Antispam ${cfg.on ? 'ATIVADO' : 'desativado'} — ${cfg.limite} msgs/${cfg.janela}s` });
+      return resp(`💬 **Antispam:** ${cfg.on ? '🟢 ligado' : '🔴 desligado'} — mais de ${cfg.limite} mensagens em ${cfg.janela}s = silêncio de 10 min (staff isenta)`);
+    }
+
+    // ===================== LOGS / LEMBRETE / AJUDA =====================
+    case '!modlogs': {
+      const idFiltro = modIdDe(args[1]);
+      const qtd = Math.min(Math.max(idFiltro ? parseInt(args[2], 10) || 50 : parseInt(args[1], 10) || 50, 1), 100);
+      const lista = db.modAcoes.filter(a => !idFiltro || a.alvoId === idFiltro || a.autorId === idFiltro).slice(-qtd).reverse();
+      const itens = lista.map(a => `• <t:${Math.floor(a.at / 1000)}:R> **${a.tipo}**${a.alvoId ? ` → <@${a.alvoId}>` : ''} por ${a.autorTag}${a.motivo ? ` — ${cortar(a.motivo, 70)}` : ''}`);
+      return responderListaPaginada(message, { itens, titulo: `📋 Ações de moderação${idFiltro ? ' (filtrado)' : ''}`, cor: COR.padrao, porPagina: 10, vazio: `${E.ok} Nenhuma ação de moderação registrada.` });
+    }
+
+    case '!lembrete': {
+      const dur = modParseDuracao(args[1]);
+      const texto = cortar(args.slice(2).join(' ').trim(), 500);
+      if (!dur || !texto) return uso('!lembrete 30m [texto]  — ex.: 10m, 2h, 1d');
+      if (dur > 30 * 864e5) return erro('Duração máxima: 30 dias.');
+      if (db.modLembretes.filter(l => l.userId === autor.id).length >= 10) return erro('Você já tem 10 lembretes ativos.');
+      db.modLembretes.push({ id: crypto.randomUUID(), userId: autor.id, channelId: message.channel.id, guildId: guild.id, texto, ate: Date.now() + dur });
+      saveDB();
+      return ok(`Lembrete marcado para <t:${Math.floor((Date.now() + dur) / 1000)}:R>.`);
+    }
+
+    case '!modhelp': {
+      return responderAjudaPaginada(message, AJUDA_GERAL_PAGINAS, {
+        rotulo: 'RD4X Hub • Painel do Admin Geral',
+        inicial: ajudaPaginaInicial(args[1], AJUDA_GERAL_PAGINAS.length)
+      });
+    }
+  }
+  return null;
+}
+
 
 client.on('messageCreate', async message => {
   if ((message.author.bot || Boolean(message.webhookId)) && ID_CANAL_LOGS_ARCLO && message.channel.id === ID_CANAL_LOGS_ARCLO && ((ID_BOT_ARCLO && message.author.id === ID_BOT_ARCLO) || (ID_WEBHOOK_ARCLO && message.webhookId === ID_WEBHOOK_ARCLO))) { // SEGURANÇA: valida bot/webhook Arclo específico.
@@ -5297,6 +6913,9 @@ client.on('messageCreate', async message => {
 
   if (message.author.bot || message.webhookId) return;
 
+  // AutoMod (antilink/antispam): só age se estiver ligado por !antilink / !antispam.
+  if (await automoderacaoMod(message).catch(() => false)) return;
+
   if (
     ID_CANAL_SUGESTOES &&
     (
@@ -5378,8 +6997,14 @@ client.on('messageCreate', async message => {
   }
 
   const args = message.content.trim().split(/\s+/);
-  const comando = (args[0] || '').toLowerCase();
+  // Aliases: os nomes em inglês usam o mesmo sistema de avisos já existente (!avisar).
+  const ALIAS_AVISOS = { '!warn': '!avisar', '!warns': '!avisos', '!delwarn': '!remaviso', '!clearwarns': '!limparavisos' };
+  let comando = (args[0] || '').toLowerCase();
+  comando = ALIAS_AVISOS[comando] || comando;
   const admin = isAdmin(message.member, message.author.id);
+
+  // Comandos de moderação do servidor (Admin Geral).
+  if (await tratarComandoModeracao(message, args, comando)) return;
 
   if (comando === '!gerar') {
     if (ID_CANAL_GERAR && message.channel.id !== ID_CANAL_GERAR) {
@@ -5432,77 +7057,11 @@ client.on('messageCreate', async message => {
       return message.reply(`${E.erro} Apenas administradores do RD4X podem usar este comando!`);
     }
 
-    const embed = new EmbedBuilder()
-      .setColor(COR.padrao)
-      .setAuthor({ name: 'RD4X Hub • Painel da Staff', iconURL: client.user?.displayAvatarURL() || undefined })
-      .setTitle(`${E.vip} Central de Comandos Staff`)
-      .setDescription(
-        'Todos os comandos da equipe, organizados por área.\n' +
-        'Itens entre `[ ]` são obrigatórios e entre `( )` são opcionais.'
-      )
-      .addFields(
-        {
-          name: `${E.ticket} Atendimento`,
-          value:
-            '`!painel` • `!fechar (motivo)` • `!suporte`\n' +
-            '`!assumir` • `!soltar`\n' +
-            '`!tickets (filtros)` — lista ordenada por prioridade\n> Filtros: `urgente`, `alta`, `tag:x`, `livres`, `meus`\n' +
-            '`!resumo` • `!addmembro` • `!remmembro` • `!renomear`'
-        },
-        {
-          name: `${E.form} Organização de Tickets`,
-          value:
-            '`!prioridade [baixa|normal|alta|urgente] (motivo)`\n> Urgente avisa a equipe nos logs.\n' +
-            '`!tag [add|remover|limpar|buscar]` • `!tags`\n' +
-            '`!nota [texto]` • `!nota ver|editar|remover` • `!notas`\n> Notas e resumos chegam por DM; o cliente não vê.'
-        },
-        {
-          name: `${E.erro} Bloqueios de Tickets`,
-          value:
-            '`!blacklist_tickets [@membro] (motivo)`\n' +
-            '`!unblacklist_tickets [@membro]`\n' +
-            '`!ticket_list` — lista de bloqueados, com páginas\n' +
-            '`!bypass [@membro]` • `!unbypass [@membro]`\n> Libera só o horário de atendimento.\n' +
-            `\`!manutencao_tickets [tempo|off]\` ${E.vip} Dono\n> Ex.: \`10min\`, \`2h\`, \`1d\` (máx. 1 dia).`
-        },
-        {
-          name: `${E.diamante} Clientes & VIP`,
-          value:
-            '`!liberar` • `!renovar` • `!transferir` • `!retirarpainel`\n' +
-            '`!rBoost` • `!DelBoost` • `!conceder` • `!confirmarliberacoes`\n' +
-            '`!status (nick)` • `!tempo (nick)` • `!info [nick]`\n' +
-            '`!clientes` • `!expirando` • `!check [nick]`'
-        },
-        {
-          name: `${E.sirene} HWID & Segurança`,
-          value:
-            '`!hwid [nick]` • `!sethwid` • `!resetarhwid` • `!escudo`\n' +
-            '`!blacklist` • `!unblacklist` • `!verblacklist`\n' +
-            '`!logs (filtro) (qtd)`'
-        },
-        {
-          name: `${E.aviso} Avisos de Membros`,
-          value:
-            '`!avisar [@membro] (leve|moderado|grave) [motivo]`\n' +
-            '`!avisos (@membro)` • `!remaviso [@membro] [n]`\n' +
-            `\`!limparavisos [@membro]\` ${E.vip} Dono`
-        },
-        {
-          name: `${E.chat} Comunicação & Moderação`,
-          value: '`!anuncio` • `!dm` • `!limpar` • `!sorteio` • `!enquete`'
-        },
-        {
-          name: `${E.vip} Exclusivo do Dono`,
-          value:
-            '`!financeiro` • `!manutencao [on|off]` • `!manutencao_tickets` • `!backup` • `!limparavisos`'
-        }
-      )
-      .setFooter({ text: 'RD4X Hub • Painel da Staff' })
-      .setTimestamp();
-
-    if (client.user) embed.setThumbnail(client.user.displayAvatarURL());
-
-    return message.reply({ embeds: [embed], allowedMentions: { repliedUser: false } });
+    // Painel em páginas (menu + botões), enviado no próprio canal (inclusive dentro de tickets).
+    return responderAjudaPaginada(message, AJUDA_ADMIN_PAGINAS, {
+      rotulo: 'RD4X Hub • Painel da Staff',
+      inicial: ajudaPaginaInicial(args[1], AJUDA_ADMIN_PAGINAS.length)
+    });
   }
 
   if (comando === '!financeiro' || comando === '!vendas') {
@@ -5565,7 +7124,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'maintenance_toggle', acao.toUpperCase(), { motivo: motivoManutencao });
     atualizarPainelStatus().catch(() => {});
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'sistema',
       titulo: modoManutencao ? '<:32703:1581057288427544647> Modo Manutenção ATIVADO' : '✅ Modo Manutenção DESATIVADO',
       description: modoManutencao ? `**Motivo:** ${motivoManutencao}` : 'O acesso ao hub foi normalizado.',
       cor: modoManutencao ? 0xe67e22 : 0x2ecc71,
@@ -5600,7 +7159,7 @@ client.on('messageCreate', async message => {
 
       audit(message.author.tag, 'database_backup', backupFileName);
 
-      await enviarLogDiscord({
+      await enviarLogDiscord({ canal: 'sistema',
         titulo: '💾 Backup Manual do Banco Realizado',
         cor: 0x3498db,
         campos: [
@@ -5624,7 +7183,7 @@ client.on('messageCreate', async message => {
 
     const filtro = args[1] && !/^\d+$/.test(args[1]) ? args[1].toLowerCase() : null;
     const qtdRaw = filtro ? args[2] : args[1];
-    const qtd = Math.min(Math.max(parseInt(qtdRaw, 10) || 10, 1), 20);
+    const qtd = Math.min(Math.max(parseInt(qtdRaw, 10) || 20, 1), 100);
 
     let recentes = db.auditoria.slice().reverse();
     if (filtro) {
@@ -5641,22 +7200,19 @@ client.on('messageCreate', async message => {
       return message.reply('📭 Nenhum registro de auditoria encontrado para esse filtro.');
     }
 
-    const linhas = recentes.map(item => {
+    const itens = recentes.map(item => {
       const ts = Math.floor(new Date(item.at).getTime() / 1000);
       return `• <t:${ts}:t> **${item.actor}** → \`${item.action}\` (${item.target || '—'})`;
     });
 
-    const embed = new EmbedBuilder()
-      .setTitle(
-        filtro
-          ? `📜 Auditoria filtrada por "${filtro}" (${recentes.length})`
-          : `📜 Últimos ${recentes.length} Logs de Auditoria`
-      )
-      .setColor(0xff0033)
-      .setDescription(linhas.join('\n').slice(0, 4000))
-      .setTimestamp();
-
-    return message.reply({ embeds: [embed] });
+    return responderListaPaginada(message, {
+      itens,
+      titulo: filtro
+        ? `📜 Auditoria filtrada por "${filtro}" (${recentes.length})`
+        : `📜 Últimos ${recentes.length} Logs de Auditoria`,
+      cor: 0xff0033,
+      porPagina: 10
+    });
   }
 
   if (comando === '!info') {
@@ -5711,35 +7267,18 @@ client.on('messageCreate', async message => {
       return message.reply('<:32700:1581055878495346769> Sem permissão!');
     }
 
-    if (usuariosLiberados.size === 0) {
-      return message.reply('📭 Nenhum cliente VIP ativo no momento.');
-    }
+    const itens = [...usuariosLiberados.entries()].map(([nick, d], idx) => {
+      const tempoStr = d.expiraEm === 'perm' ? 'Perm' : formatarDuracaoMs(Number(d.expiraEm) - Date.now());
+      return `**${idx + 1}.** \`${nick}\` • ⏳ ${tempoStr} • 💻 ${d.hwid === 'LIVRE' ? 'Livre' : 'Vinculado'}`;
+    });
 
-    const porPagina = 15;
-    const totalPaginas = Math.max(1, Math.ceil(usuariosLiberados.size / porPagina));
-    const pagina = Math.min(Math.max(parseInt(args[1], 10) || 1, 1), totalPaginas);
-    const inicio = (pagina - 1) * porPagina;
-
-    const lista = [...usuariosLiberados.entries()]
-      .slice(inicio, inicio + porPagina)
-      .map(([nick, d], idx) => {
-        const tempoStr =
-          d.expiraEm === 'perm'
-            ? 'Perm'
-            : formatarDuracaoMs(Number(d.expiraEm) - Date.now());
-        return `**${inicio + idx + 1}.** \`${nick}\` • ⏳ ${tempoStr} • 💻 ${d.hwid === 'LIVRE' ? 'Livre' : 'Vinculado'}`;
-      });
-
-    const embed = new EmbedBuilder()
-      .setTitle(`<:32676:1581061968247136317> Clientes VIP Ativos (${usuariosLiberados.size})`)
-      .setColor(0xd4af37)
-      .setDescription(lista.join('\n'))
-      .setFooter({
-        text: `Página ${pagina} de ${totalPaginas} • Use !clientes [página]`
-      })
-      .setTimestamp();
-
-    return message.reply({ embeds: [embed] });
+    return responderListaPaginada(message, {
+      itens,
+      titulo: `<:32676:1581061968247136317> Clientes VIP Ativos (${usuariosLiberados.size})`,
+      cor: 0xd4af37,
+      porPagina: 15,
+      vazio: '📭 Nenhum cliente VIP ativo no momento.'
+    });
   }
 
   if (comando === '!expirando') {
@@ -5760,21 +7299,18 @@ client.on('messageCreate', async message => {
       return message.reply('<a:32668:1581042709832011836> Nenhum cliente VIP expira nas próximas 48 horas.');
     }
 
-    const linhas = proximos.map(
+    const itens = proximos.map(
       (item, idx) =>
         `**${idx + 1}.** \`${item.nick}\` — resta **${formatarDuracaoMs(item.restante)}** ${
           item.dados.discordId ? `(<@${item.dados.discordId}>)` : ''
         }`
     );
 
-    return message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle(`⏳ VIPs Expirando em Até 48h (${proximos.length})`)
-          .setColor(0xf1c40f)
-          .setDescription(linhas.join('\n').slice(0, 4000))
-          .setTimestamp()
-      ]
+    return responderListaPaginada(message, {
+      itens,
+      titulo: `⏳ VIPs Expirando em Até 48h (${proximos.length})`,
+      cor: 0xf1c40f,
+      porPagina: 15
     });
   }
 
@@ -5834,7 +7370,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'renew_vip', nickReal, { tempo, valorExtra });
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'vip',
       titulo: '🔄 Plano VIP Renovado',
       cor: 0x2ecc71,
       campos: [
@@ -5893,7 +7429,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'transfer_vip', `${chaveAntiga} -> ${nickNovo}`);
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'vip',
       titulo: '🔀 VIP Transferido de Nick',
       cor: 0x3498db,
       campos: [
@@ -5946,7 +7482,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'reset_hwid', nickReal, { hwidAnterior: `${String(hwidAnterior).slice(0,4)}***` });
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'seguranca',
       titulo: '🔄 HWID Resetado',
       cor: 0x3498db,
       campos: [
@@ -5985,7 +7521,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'admin_toggle_shield', nickReal, { antiTarget: dados.antiTarget });
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'seguranca',
       titulo: dados.antiTarget ? '🛡️ Escudo Anti-Target Ativado' : '⚪ Escudo Anti-Target Desativado',
       cor: dados.antiTarget ? 0x2ecc71 : 0x95a5a6,
       campos: [
@@ -6017,7 +7553,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'blacklist', valor, { motivo });
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'seguranca',
       titulo: '<:32687:1581064136744509641> Adicionado à Blacklist',
       cor: 0x111111,
       campos: [
@@ -6044,7 +7580,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'unblacklist', valor);
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'seguranca',
       titulo: '<a:32668:1581042709832011836> Removido da Blacklist',
       cor: 0x2ecc71,
       campos: [
@@ -6061,19 +7597,13 @@ client.on('messageCreate', async message => {
       return message.reply('<:32687:1581064136744509641> Sem permissão!');
     }
 
-    if (blacklist.size === 0) {
-      return message.reply('<a:32668:1581042709832011836> A blacklist está vazia.');
-    }
-
-    const itens = [...blacklist].map((item, i) => `**${i + 1}.** \`${item}\``).join('\n');
-    return message.reply({
-      embeds: [
-        new EmbedBuilder()
-          .setTitle(`🚫 Blacklist RD4X (${blacklist.size})`)
-          .setColor(0x111111)
-          .setDescription(itens.slice(0, 4000))
-          .setTimestamp()
-      ]
+    const itens = [...blacklist].map((item, i) => `**${i + 1}.** \`${item}\``);
+    return responderListaPaginada(message, {
+      itens,
+      titulo: `🚫 Blacklist RD4X (${blacklist.size})`,
+      cor: 0x111111,
+      porPagina: 20,
+      vazio: '<a:32668:1581042709832011836> A blacklist está vazia.'
     });
   }
 
@@ -6163,7 +7693,7 @@ client.on('messageCreate', async message => {
       escalonamento = 'alerta';
     }
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'moderacao',
       titulo: escalonamento === 'critico'
         ? `${E.sirene} Aviso Aplicado — LIMITE CRÍTICO atingido`
         : escalonamento === 'alerta'
@@ -6278,7 +7808,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'user_warn_remove', alvo.id, { n, motivo: removido.motivo });
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'moderacao',
       titulo: `${E.ok} Aviso Removido`,
       cor: COR.ok,
       campos: [
@@ -6310,7 +7840,7 @@ client.on('messageCreate', async message => {
     avisosUsuarios.delete(alvo.id);
     audit(message.author.tag, 'user_warn_clear', alvo.id, { removidos: qtd });
     syncDB();
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'moderacao',
       titulo: `${E.ok} Histórico de Avisos Limpo`,
       cor: COR.ok,
       campos: [
@@ -6396,7 +7926,7 @@ client.on('messageCreate', async message => {
       ]
     }).then(() => true).catch(() => false);
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'tickets',
       titulo: `${E.erro} Membro Adicionado à Blacklist de Tickets`,
       cor: COR.erro,
       thumbnail: alvo.displayAvatarURL(),
@@ -6455,7 +7985,7 @@ client.on('messageCreate', async message => {
       ]
     }).then(() => true).catch(() => false);
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'tickets',
       titulo: `${E.ok} Membro Removido da Blacklist de Tickets`,
       cor: COR.ok,
       thumbnail: alvo.displayAvatarURL(),
@@ -6574,7 +8104,7 @@ client.on('messageCreate', async message => {
       audit(message.author.tag, 'hours_bypass_add', alvo.id);
       syncDB();
 
-      await enviarLogDiscord({
+      await enviarLogDiscord({ canal: 'tickets',
         titulo: `${E.ok} Bypass de Horário Concedido`,
         cor: COR.ok,
         thumbnail: alvo.displayAvatarURL(),
@@ -6606,7 +8136,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'hours_bypass_remove', alvo.id);
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'tickets',
       titulo: `${E.erro} Bypass de Horário Removido`,
       cor: COR.erro,
       thumbnail: alvo.displayAvatarURL(),
@@ -6676,7 +8206,7 @@ client.on('messageCreate', async message => {
       syncDB();
       audit(message.author.tag, 'ticket_maintenance_off', 'manual', { por: anterior.por });
 
-      await enviarLogDiscord({
+      await enviarLogDiscord({ canal: 'tickets',
         titulo: `${E.ok} Manutenção de Tickets Encerrada`,
         descricao: 'A abertura de tickets foi liberada manualmente.',
         cor: COR.ok,
@@ -6713,7 +8243,7 @@ client.on('messageCreate', async message => {
     syncDB();
     audit(message.author.tag, 'ticket_maintenance_on', duracao.texto, { ate: manutencaoTickets.ate, motivo });
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'tickets',
       titulo: `${E.dev} Manutenção de Tickets ATIVADA`,
       cor: COR.aviso,
       campos: [
@@ -6894,7 +8424,7 @@ client.on('messageCreate', async message => {
 
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'vip',
       titulo: '💎 Novo Acesso VIP Liberado',
       cor: 0x00ff88,
       campos: [
@@ -6977,7 +8507,7 @@ client.on('messageCreate', async message => {
     audit(message.author.tag, 'revoke_panel', nickReal);
     syncDB();
 
-    await enviarLogDiscord({
+    await enviarLogDiscord({ canal: 'vip',
       titulo: '🔒 Acesso VIP Revogado',
       cor: 0xe74c3c,
       campos: [
@@ -8181,7 +9711,7 @@ client.on('messageCreate', async message => {
             (man ? `\n${E.dev} Abertura de tickets em manutenção até ${tsd(man.ate, 't')} (${tsd(man.ate, 'R')}).` : '')
         }
       )
-      .setFooter({ text: admin ? 'Você é da equipe: use !admin_help para ver os comandos de staff.' : 'Precisa de mais ajuda? Use !suporte ou abra um ticket.' })
+      .setFooter({ text: admin ? (isAdminGeral(message.member, message.author.id) ? 'Equipe: use !adminhelp (tickets e VIP) e !geralhelp (moderação do servidor).' : 'Você é da equipe: use !adminhelp para ver os comandos de staff.') : 'Precisa de mais ajuda? Use !suporte ou abra um ticket.' })
       .setTimestamp();
 
     if (client.user) embedAjuda.setThumbnail(client.user.displayAvatarURL());
@@ -8617,7 +10147,7 @@ client.on('interactionCreate', async interaction => {
           channelId: canal.id
         });
 
-        await enviarLogDiscord({
+        await enviarLogDiscord({ canal: 'sistema',
           titulo: '🔗 Convite Permanente Gerado',
           cor: 0x3498db,
           campos: [
@@ -8721,7 +10251,7 @@ client.on('interactionCreate', async interaction => {
           expiresAt: registered.expiresAt
         });
 
-        await enviarLogDiscord({
+        await enviarLogDiscord({ canal: 'seguranca',
           titulo: '🔑 Nova Product Key Gerada',
           cor: 0x2ecc71,
           campos: [
